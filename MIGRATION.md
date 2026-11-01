@@ -27,13 +27,34 @@ old paragraph labels from a downstream store.
 ### CCO marking bridge
 
 The [bridge configuration](.ciartifacts/config/cco-marking-bridge.jsonld) now
-uses the canonical IC HTTPS namespace bindings directly. Its five property
-domains use `https://www.commoncoreontologies.org/ont00000958` (Information
+uses the canonical IC HTTPS namespace bindings directly. The classification
+property domain uses `https://www.commoncoreontologies.org/ont00000958` (Information
 Content Entity), replacing
 `http://www.ontologyrepository.com/CommonCoreOntologies/InformationContentEntity`
 according to the [CCO v2 mapping](https://github.com/CommonCoreOntology/CommonCoreOntologies/releases/tag/v2.0-2024-11-06).
 Replace old bridge domain assertions and update CCO prefix bindings together;
 changing only the namespace leaves the obsolete descriptive local name.
+
+Only `ism:classification` now has that domain. Remove the previous bridge's
+domain assertions on `ism:ownerProducer`, `ism:SCIcontrols`, `ism:SARIdentifier`,
+and `ism:compliesWith` when replacing it; loading the new file alone does not
+retract existing assertions. All five datatype ranges are unchanged. Recompute
+previously materialized types if they depended on the removed assertions.
+
+The bridge also contains a SHACL-AF SPARQL rule. Its target node is `ntk:Access`
+(the class IRI itself). For each predicate explicitly declared with that range,
+the rule infers Information Content Entity for subjects using that predicate.
+It introduces no linking property and does not type the linked object as an ICE.
+This is an alignment convention, not a requirement derived from XML.
+
+Load the bridge as a shapes graph into a processor supporting SHACL-AF SPARQL
+rules and execute rules with both property range declarations and instance
+assertions in its data graph. Ordinary OWL reasoning or SHACL validation alone
+does not execute this rule. Subclass ranges and inherited property ranges are
+not matched unless suitable statements are materialized first. The transformer
+packages the rule but does not execute it or generate a new linking predicate.
+The target IRI follows the bridge's normalized NTK context, including a custom
+HTTPS base; the query uses the prebound `$this` rather than a hardcoded NTK IRI.
 
 ### rdf9 consumer handoff
 

@@ -10,6 +10,11 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Restrict the CCO bridge's ISM domain assertion to classification while retaining
+  all five datatype ranges. Package a SHACL-AF SPARQL rule for subject typing via
+  predicates with an explicit `ntk:Access` range, without inventing a linking
+  property. See the CCO bridge migration and execution guidance in MIGRATION.md.
+
 - Update the CCO marking bridge to canonical IC HTTPS bindings and the CCO v2
   Information Content Entity identifier. See [migration guidance](MIGRATION.md#cco-marking-bridge).
 

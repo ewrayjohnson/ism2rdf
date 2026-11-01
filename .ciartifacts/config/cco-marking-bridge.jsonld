@@ -10,7 +10,9 @@
     "ismscicon": "https://ns.dni.ic.gov/ism/cvenum/scicontrols#",
     "ismsar": "https://ns.dni.ic.gov/ism/cvenum/sar#",
     "ismcomplies": "https://ns.dni.ic.gov/ism/cvenum/complieswith#",
-    "cco": "https://www.commoncoreontologies.org/"
+    "cco": "https://www.commoncoreontologies.org/",
+    "ntk": "https://ns.dni.ic.gov/ntk#",
+    "sh": "http://www.w3.org/ns/shacl#"
   },
   "@graph": [
     {
@@ -26,9 +28,6 @@
     {
       "@id": "ism:ownerProducer",
       "@type": "owl:DatatypeProperty",
-      "rdfs:domain": {
-        "@id": "cco:ont00000958"
-      },
       "rdfs:range": {
         "@id": "ismcatownpro:CVEnumISMCATOwnerProducerValues"
       }
@@ -36,9 +35,6 @@
     {
       "@id": "ism:SCIcontrols",
       "@type": "owl:DatatypeProperty",
-      "rdfs:domain": {
-        "@id": "cco:ont00000958"
-      },
       "rdfs:range": {
         "@id": "ismscicon:CVEnumISMSCIControlsValues"
       }
@@ -46,9 +42,6 @@
     {
       "@id": "ism:SARIdentifier",
       "@type": "owl:DatatypeProperty",
-      "rdfs:domain": {
-        "@id": "cco:ont00000958"
-      },
       "rdfs:range": {
         "@id": "ismsar:CVEnumISMSARValues"
       }
@@ -56,11 +49,17 @@
     {
       "@id": "ism:compliesWith",
       "@type": "owl:DatatypeProperty",
-      "rdfs:domain": {
-        "@id": "cco:ont00000958"
-      },
       "rdfs:range": {
         "@id": "ismcomplies:CVEnumISMCompliesWithValues"
+      }
+    },
+    {
+      "@type": "sh:NodeShape",
+      "rdfs:comment": "Alignment convention: subjects using any predicate with an explicit range of ntk:Access are Information Content Entities. Requires SHACL-AF rule execution with property declarations and instance assertions in the data graph. The target is the range class, not its instances.",
+      "sh:targetNode": { "@id": "ntk:Access" },
+      "sh:rule": {
+        "@type": "sh:SPARQLRule",
+        "sh:construct": "PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>\nPREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>\nPREFIX cco: <https://www.commoncoreontologies.org/>\nCONSTRUCT { ?subject rdf:type cco:ont00000958 . }\nWHERE { ?property rdfs:range $this . ?subject ?property ?object . }"
       }
     }
   ]

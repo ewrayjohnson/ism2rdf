@@ -135,6 +135,12 @@ The configured CCO bridge is copied as a `.jsonld` file under each format/mode's
 separate Turtle, N-Triples, TriG or TDF document. Generation overwrites current
 artifacts but does not remove obsolete files from earlier source sets.
 
+The bridge uses `ism:classification` as its sole ISM domain anchor for CCO
+Information Content Entity. It also packages a SHACL-AF SPARQL rule that types
+subjects of predicates explicitly ranging over `ntk:Access`, without prescribing
+a linking property. Consumers must execute this rule separately; generation
+does not run it. See [CCO bridge migration and execution](MIGRATION.md#cco-marking-bridge).
+
 TypeScript compiler output goes to `dist/`. The entire `out/` and `dist/` trees are excluded from Git.
 
 ### RDF URI normalization

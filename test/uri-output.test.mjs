@@ -45,8 +45,20 @@ test('JSON-LD, Turtle, N-Triples, TriG and TDF use the same resource and graph U
   assert.equal(bridge['@context'].ism, doc['@context'].ism);
   assert.equal(bridge['@context'].ismclassall, 'https://ns.dni.ic.gov/ism/cvenum/classification/all#');
   assert.equal(bridge['@context'].cco, 'https://www.commoncoreontologies.org/');
-  for (const node of bridge['@graph']) {
-    assert.equal(node['rdfs:domain']['@id'], 'cco:ont00000958');
+  const domainNodes = bridge['@graph'].filter(node => node['rdfs:domain']);
+  assert.deepEqual(domainNodes.map(node => node['@id']), ['ism:classification']);
+  assert.equal(domainNodes[0]['rdfs:domain']['@id'], 'cco:ont00000958');
+  for (const node of bridge['@graph'].filter(node => node['@type'] === 'owl:DatatypeProperty')) {
+    assert.deepEqual(node['rdfs:range'], graph.get(node['@id'])['rdfs:range']);
+  }
+  const ntkShape = bridge['@graph'].find(node => node['@type'] === 'sh:NodeShape');
+  assert.equal(bridge['@context'].ntk, doc['@context'].ntk);
+  assert.equal(ntkShape['sh:targetNode']['@id'], 'ntk:Access');
+  assert.equal(ntkShape['sh:rule']['@type'], 'sh:SPARQLRule');
+  for (const format of ['jsonld', 'ttl', 'nt', 'trig']) {
+    for (const mode of ['standalone', 'convenience']) {
+      assert.deepEqual(JSON.parse(await read(`${format}/${mode}/Schema/cco-marking-bridge.jsonld`)), bridge);
+    }
   }
 });
 

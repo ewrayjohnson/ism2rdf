@@ -819,7 +819,6 @@ const globalAttributeListInfoByLocalName = new Map<string, AttributeListInfo>();
               standalone.g.add(allowedNotationsId, RDF_TYPE, 'rdfs:Datatype');  // optional
               const equivalentClass = standalone.g.add(null, 'rdf:type', 'rdfs:Datatype');
               standalone.g.add(allowedNotationsId, 'owl:equivalentClass', { type: 'bnode', value: equivalentClass._s });
-              standalone.g.add(allowedNotationsId, 'rdfs:seeAlso', schemeId);
               standalone.g.add(allowedNotationsId, 'dc:source', schemeId);
               standalone.g.addL(allowedNotationsId, 'rdfs:comment', `Permissible literals aligned to skos:notation in ${schemeId}.`);
               let rest = null;

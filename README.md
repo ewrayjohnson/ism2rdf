@@ -22,7 +22,7 @@ The primary output is **schema-derived**: the transformer emits the supported ty
 ### From each XSD schema
 
 - **OWL declarations** — ontology documents, named element/type/group classes, and global attributes with builtin or generated datatype ranges. Local attribute uses receive cardinality restrictions; not every local declaration or anonymous type is emitted as a standalone resource.
-- **Custom datatypes** — `rdfs:Datatype` declarations with `owl:oneOf` enumerations linked back to the corresponding `skos:ConceptScheme` via `dc:source` and `rdfs:seeAlso`.
+- **Custom datatypes** — `rdfs:Datatype` declarations with `owl:oneOf` enumerations linked to the authoritative `skos:ConceptScheme` via `dc:source`.
 - **SKOS concept schemes** — XSD enumerations become `skos:ConceptScheme` resources whose `skos:Concept` members carry `skos:notation`, optional concise `skos:prefLabel` values, and explanatory `skos:definition` values. See [concept names and definitions](#concept-names-and-definitions).
 - **SHACL pattern constraints** — regex facets on simple types become `sh:pattern` properties on the matching shape, derived directly from the XSD without hand authoring.
 - **Schema header metadata** — ISM self-marking attributes on `xs:schema` are mapped to standard predicates on the emitted `owl:Ontology` (see [Schema Root Metadata Mapping](#schema-root-metadata-mapping) below).
@@ -242,14 +242,16 @@ An `owl:DatatypeProperty` references a custom `rdfs:Datatype` whose valid litera
 
 - **Formally constrained** for data validation
 - **Semantically enriched** as browsable, linkable concepts
-- **Traceable** — `dc:source` and `rdfs:seeAlso` connect the datatype back to the concept scheme
+- **Traceable** — `dc:source` identifies the authoritative concept scheme
 
 The CVE pattern facts in detail:
 
 1. An `owl:DatatypeProperty` has `rdfs:range` pointing to a **custom datatype**.
-2. The custom datatype is an `rdfs:Datatype` with `owl:equivalentClass → owl:oneOf` listing allowed literals, plus `dc:source` / `rdfs:seeAlso` linking to a `skos:ConceptScheme`.
+2. The custom datatype is an `rdfs:Datatype` with `owl:equivalentClass → owl:oneOf` listing allowed literals. It uses `dc:source` to identify the authoritative `skos:ConceptScheme`.
 3. The `skos:ConceptScheme` references all concepts via `skos:hasTopConcept`.
 4. Each `skos:Concept` has `skos:inScheme` and a `skos:notation` matching one `owl:oneOf` literal. Names and definitions follow the rules below.
+
+The pattern requires only `dc:source` for datatype-to-scheme linkage. An optional `rdfs:seeAlso` link has no effect on CVE conformance.
 
 ### Concept names and definitions
 

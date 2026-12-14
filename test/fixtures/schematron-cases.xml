@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Synthetic rule probes, not an exchange document. Each pair puts the
+     passing case first. Other rules may also fire on these fragments. -->
+<cases xmlns:ism="urn:us:gov:ic:ism" xmlns:edh="urn:us:gov:ic:edh"
+       xmlns:ntk="urn:us:gov:ic:ntk" xmlns:arh="urn:us:gov:ic:arh"
+       xmlns:ac="urn:us:gov:ic:authcat" xmlns:icid="urn:us:gov:ic:id"
+       xmlns:sf="urn:us:gov:ic:sf" xmlns:role="urn:us:gov:ic:role"
+       xmlns:mn="urn:us:gov:ic:mn" xmlns:usagency="urn:us:gov:ic:usagency">
+  <versions ac:CESVersion="201804" edh:DESVersion="201903" icid:DESVersion="202111"
+            sf:DESVersion="202111" ism:ISMCATCESVersion="202211" ism:DESVersion="202111.202211"
+            mn:CESVersion="202111" role:CESVersion="202111" usagency:CESVersion="202207"/>
+  <versions ac:CESVersion="199901" edh:DESVersion="199901" icid:DESVersion="199901"
+            sf:DESVersion="199901" ism:ISMCATCESVersion="199901" ism:DESVersion="199901"
+            mn:CESVersion="199901" role:CESVersion="199901" usagency:CESVersion="199901"/>
+  <mark ism:noticeType="TEST" ism:createDate="2024-01-01" ism:noticeDate="2024-01-01"
+        ism:declassEvent="example" ism:declassDate="2030-01-01" ism:ownerProducer="USA"/>
+  <mark ism:noticeType="TEST" ism:unregisteredNoticeType="TEST" ism:createDate="2024-01-01Z"
+        ism:noticeDate="2024-01-01Z" ism:declassEvent="example" ism:ownerProducer="USA USA"
+        arh:DESVersion="201903" ntk:DESVersion="201903"/>
+  <arh:Security ism:resourceElement="false"/>
+  <arh:Security/>
+  <ntk:AccessProfile><ntk:ProfileDes/><ntk:AccessProfileValue/></ntk:AccessProfile>
+  <ntk:AccessProfile><ntk:AccessProfileValue/></ntk:AccessProfile>
+  <edh:Edh><edh:ResponsibleEntity edh:role="Custodian"/></edh:Edh>
+  <edh:Edh>
+    <edh:ResponsibleEntity edh:role="Originator"/>
+    <edh:ResponsibleEntity edh:role="Originator"/>
+  </edh:Edh>
+  <edh:ExternalEdh><edh:ResponsibleEntity edh:role="Custodian"/></edh:ExternalEdh>
+  <edh:ExternalEdh>
+    <edh:ResponsibleEntity edh:role="Custodian"/>
+    <edh:ResponsibleEntity edh:role="Custodian"/>
+    <edh:ResponsibleEntity edh:role="Originator"/>
+    <edh:ResponsibleEntity edh:role="Originator"/>
+  </edh:ExternalEdh>
+</cases>

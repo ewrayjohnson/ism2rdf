@@ -13,6 +13,12 @@ npm install
 npm run build
 ```
 
+The [public IC-EDH Convenience package](https://archive.dni.gov/files/documents/CIO/ICEA/Dec2022/IC-EDH/IC-EDH-Public-Convenience-2022-DEC-Public.zip)
+supplies the staged inputs. The [source manifest](.ciartifacts/source-manifest.json)
+records the archive SHA-256 and the digest of each selected file. The 47 XML
+vocabularies and their 23 supporting XSDs under `CVE/` are reference inputs for
+comparison. The transformer reads vocabulary definitions from the domain XSDs.
+
 The active loader reads these local paths:
 
 | Path | Purpose |
@@ -78,19 +84,16 @@ RDF artifacts, while `dist/` holds compiler output.
 
 The source is a replaceable XML file, selected by `file` in
 `.ciartifacts/config/membership-map.json`. The default is
-`.ciartifacts/tetragraph-memberships.xml`; paths are resolved relative to
+`.ciartifacts/Taxonomy/ISMCAT/TetragraphTaxonomy.xml`. Paths are resolved relative to
 `.ciartifacts/` and may also be absolute local paths. JSON membership maps are
 not accepted as sources.
 
-The supplied XML preserves all 61 groups and 766 member relationships from the
-previous development JSON dataset, including its 36 groups with no supplied
-members. Those groups use a description-only Membership alternative; no member
-relationships, suppression, or empty real-world membership are inferred.
-This is not an authoritative taxonomy release. Required XML-only metadata
-(dates, security markings and the uniform decomposable="No" placeholder) is
-notional, not a source-derived assertion or rollup instruction.
-The last-verified date, `2022-11-02` (November 2, 2022), is **notional** and does
-not assert that membership was actually verified on that date.
+The primary ISMCAT 202211 taxonomy records 61 groups with 737 country
+occurrences and two organization references. Of the 61 groups, 33 have a
+suppression marker and three supply a description instead of member tokens.
+Use only the primary view for membership RDF. The published ISM validator
+separately reads `TetragraphTaxonomyDenormalized.xml`. Combining the views would mix
+organization references with their expanded membership.
 Replace the complete file with an approved XML instance; the importer never fills
 missing metadata or infers status from absent members.
 
@@ -129,13 +132,9 @@ The importer makes no authorization or marking-rollup decisions.
 **Membership is independent of CVEs.** Encode the supplied taxonomy once per
 package, not once per CVE. Multiple CVEs may use the same taxonomy through a
 consumer's expansion configuration. Do not add CVE references, resolve tokens
-against CVE coverage, or filter source records based on a CVE. Description-only
-records (including NRDC in the development fixture) are preserved as supplied;
-they assert neither empty membership nor suppression. Changing the fixture's
-synthetic metadata is a separate source-data decision, not a converter rule.
-The development fixture uses empty schema-valid `Description` elements for
-unsupplied memberships. It contains no explanatory prose pretending to be source
-membership data. The transformer does not invent replacement descriptions.
+against CVE coverage, or filter source records based on a CVE. Preserve
+description-only records as supplied. An absent member list does not establish
+that a group has no members.
 
 Generation writes `standalone/Membership/memberships` in JSON-LD, Turtle,
 N-Triples, TriG, and TDF. Convenience packages whose dependency closure contains
@@ -187,7 +186,7 @@ supplementary files are not automatically deleted. Consumers must select the
 current run's manifest rather than assume every leftover output file is active.
 No runtime database import or deployment is performed by this change.
 
-With the optional fixture configured, run its checks after building and generating:
+With the taxonomy configured, run its checks after building and generating:
 
 ```sh
 node --test test/membership-map.test.mjs test/membership-output.test.mjs
@@ -213,8 +212,8 @@ consumer changes. rdf9 must reconcile anonymous source records within their
 import scope using source content (for example, the literal token), not blank-node
 labels or invented public identifiers in the interchange output.
 
-The bundled-data regression checks all group/member values against a fingerprint
-of the original JSON, not merely their counts:
+The bundled-data regression checks each staged file against the source
+manifest and verifies the membership alternatives in the published taxonomy.
 
 ```sh
 node --test test/tetragraph-source.test.mjs
@@ -346,8 +345,8 @@ TriG and its `.tdf` wrapper are stored together under `out/trig/{mode}/`.
 Each mode has a `manifest.json` with relative artifact paths, graph identifiers,
 timestamps and payload hashes. Schema paths mirror the original XSD folders and
 filenames. Shared-namespace schemas have alternate output locations for the same
-graph: load one artifact per graph identifier. The staged set has 44 schema
-artifact locations and 43 distinct schema graphs per mode. The wrapper is the generator's JSON envelope
+graph: load one artifact per graph identifier. The staged set has 61 schema
+artifact locations and 60 distinct schema graphs per mode. The wrapper is the generator's JSON envelope
 containing a base64 TriG payload and SHA-256 hash; it does not implement
 encryption or an authorization engine.
 
@@ -355,8 +354,9 @@ The bridge remains a `.jsonld` file even when copied under `ttl`, `nt`, or `trig
 directories. Its context is normalized, while its source file is unchanged.
 
 A successful run prints assembled ontology and processed source counts. The staged
-source set produces 43 schema ontologies from 44 XSD files, plus 451 processed
-Schematron documents. Counts depend on the supplied files and reachable includes.
+source set produces 60 schema ontologies from 61 domain XSD files. Nine rule
+families reach 501 of 619 Schematron documents. The remaining 118 reside in
+deleted directories and appear under `detached` in the coverage inventory.
 See [ontology assembly](README.md#ontology-assembly-and-dependencies) for grouping,
 metadata, import boundaries, and graph naming.
 
@@ -375,6 +375,85 @@ The mapping tests use arbitrary namespaces. The output tests use the staged IC
 source set and check the agreed ISM identifiers, namespace assembly, source imports,
 ISM independence, and cross-format URI handling.
 Different source sets may require different integration-test fixtures.
+
+## Schematron validation
+
+Build and generate once from the staged release, then select a validator by
+its exact `families[].validators[].file` in `out/schematron-coverage.json`.
+
+```sh
+npm start
+npm run --silent validate:schematron -- IC-EDH/IC-EDH_XML.xsl test/fixtures/IC-EDH/internal_edh.xml
+npm run --silent validate:schematron -- ISM/ISM_XML.xsl test/fixtures/schematron-cases.xml
+```
+
+The first example passes. The second intentionally returns errors. Each
+invocation runs one published stylesheet using local sources. Select all
+families and phases required by the exchange profile. Running EDH alone
+does not run ISM or validate the XML against XSD. Use a trusted release,
+manifest and generated inventory together. The CLI checks staged file hashes
+and records the validator and input hashes in the JSON-LD output.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | No error from the selected validator. Inspect warnings and whether rules fired. |
+| 1 | One or more errors. The report includes locations, messages and constraint IRIs. |
+| 2 | Evaluation failed, for example due to a hash mismatch or unmapped event. No conformance result is available. |
+
+Load the selected family's convenience graph as SHACL shapes and the JSON-LD
+report as data. Activation shapes require the selected patterns. Result
+shapes identify failed constraints. Repeated failures at different XML
+locations remain separate events in `result` but share a constraint IRI.
+SHACL engines may count warnings against `sh:conforms`. Compare severities
+when applying the CLI exit policy. Evidence is meaningful only with a trusted
+run. A fabricated graph or a graph without a validation run can pass shapes
+without establishing XML conformance.
+
+### Validate RDF without a source XML document
+
+Build a trusted validation bundle from the generated rule graphs. The commands below use the public internal EDH example. Use Node's file redirection in a UTF-8 shell. A consumer who already has a conforming N-Triples projection can skip `project:rdf`.
+
+```sh
+npm start
+npm run compile:rdf
+npm run --silent project:rdf -- test/fixtures/IC-EDH/internal_edh.xml > internal.nt
+npm run --silent validate:rdf -- IC-EDH/IC-EDH_XML.xsl internal.nt > report.nt
+```
+
+The first argument is a profile identifier from the coverage inventory. For example, `ISM/ISM_XML-TYPECHECK-phase.xsl` selects the ISM type checks. The RDF command never opens that stylesheet. It emits a SHACL validation report in N-Triples on standard output and the number of distinct assertions evaluated on standard error. Exit 0 allows warnings, 1 indicates a violation and 2 indicates an evaluation error or no applicable assertions. A warning may still set `sh:conforms` to false.
+
+**Processor requirement.** The 20 portable shapes use SHACL Core. To evaluate the full set, use the supplied `ismsch:XPathConstraintComponent` with `rdf-validate-shacl` and SaxonJS. A Core-only processor can silently skip a custom component. The two counts overlap. In the inventory, `summary.shacl`, `status` and `reason` describe Core translation. `summary.shaclExtension` counts the separate `ismsch:extensionShape` bindings.
+
+The [compiler](scripts/compile-rdf.mjs) reads the trusted convenience graphs, including their preserved schema functions, resolved rules, variable bindings and XPath tests. It compiles a separate program for each family. It projects each referenced CVE, taxonomy or schema into its own RDF graph. The runtime needs the entire `out/rdf-validation/` bundle, the runtime scripts and installed dependencies. Keep those files together and regenerate after source or mapping changes. Treat the compiled bundle as executable code. Never compile submitted instance graphs as shapes.
+
+#### Ordered instance profile
+
+Supply one default graph per document. Use the [projection implementation](scripts/rdf-document.mjs) with the staged namespace mapping. A typical ontology, a flattened set of markings or a JSON-LD validation report is insufficient.
+
+- Use one named `ismsch:Document` resource and one `ismsch:child` root. Use a distinct IRI for each element or text occurrence. The vocabulary is `https://ns.dni.ic.gov/ism2rdf/schematron#`.
+- An element has one `rdf:type` naming the element. Each attribute is a predicate with one lexical string. For example, `urn:us:gov:ic:ism` maps to `https://ns.dni.ic.gov/ism#`. Other namespaces use `urn:edhxml2rdf:name:`, the URI encoded with `encodeURIComponent`, a fragment delimiter and the local name.
+- Preserve character data, including whitespace, as child nodes with `ismsch:text`. Give every child an `ismsch:position` string numbered from 1, without gaps, among all children of its parent. Preserve repeated tokens inside the original attribute string.
+- The runtime constructs an in-memory XPath tree from the triples. It rejects ambiguous attributes, shared children, disconnected subjects and broken ordering. It does not reconstruct the original XML bytes. Comments, processing instructions and prefix spellings are outside this profile. Retain the XML for the authoritative exchange process.
+
+
+### Conformance evidence
+
+`npm test` rebuilds the outputs and runs these checks against the pinned release.
+
+| Scope | Evidence |
+| --- | --- |
+| 501 reachable documents | Compare XML text and hashes to staged files. Compare SHACL triples across JSON-LD, Turtle, N-Triples and TriG. |
+| 474 concrete assertions | Match executable conditions and diagnostic templates to RDF. Render all diagnostic attributes and verify unique identity and severity. Test each SHACL evidence shape in isolation with clean and failed runs, then check the full set together. |
+| 18 stylesheets | Run nine default validators and nine ISM phases. Compare phase membership and actual diagnostics with the corresponding default results. |
+| 20 portable SHACL Core checks | Compare paired XML and RDF examples by assertion, focus and severity. |
+| 474 extension checks | Compare actual XML failures to independently computed RDF findings. Check application counts, identities, severities, locations and repeated occurrences. |
+| Two public EDH examples | Verify input hashes, 19 fired rules per document and no EDH diagnostics. |
+
+The [differential suite](test/schematron-differential.test.mjs) writes `out/schematron-conformance.json`. Each row identifies the failing profile and fixture and either a passing occurrence or an example that avoids a forbidden context. The test reverses the order of the serialized triples before evaluation. A separate test runs the installed scripts in an isolated directory without XML sources or publisher validators.
+
+Of 474 assertions, 468 also passed on a matching occurrence. Six prohibit the triggering context. IC-EDH-ID-00004 and ISM-ID-00449 assert `false()` for prohibited roots. ISM-ID-00450 and ISM-ID-00452 forbid the version attribute selected by their context. ISM-ID-00066 and ISM-ID-00528 require a banner token when the selector has already established its absence. For these six, the suite checks a corresponding input where the prohibited context is absent.
+
+The [instance probes](test/fixtures/schematron-probes.mjs) deliberately combine incompatible values. [Companion probes](test/fixtures/reference-cases.mjs) supply isolated XML dependency variants and their RDF equivalents to exercise version, deprecation and taxonomy checks. The official source files remain unchanged. An invalid resource boolean exercises the published TYPECHECK phase because the default validator can raise a cast error first. Results measure the tested release and cases. They do not prove equivalence for all documents, phases, processors or source versions.
 
 ## Troubleshooting
 

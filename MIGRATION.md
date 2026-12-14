@@ -1,5 +1,22 @@
 # Migration to namespace-based ontology assembly
 
+## Schematron identifiers
+
+Regenerate rule graphs and downstream links together. Nested components share a
+single fragment and use slash-separated paths, for example
+`#schema/pattern-ISM-ID-00226/rule-ISM-ID-00226-R1/assert-1`. Previous identifiers could
+contain several fragment delimiters. Resolve current IDs from the coverage
+inventory using family, pattern, context, test and assertion kind. Document
+paths remain stable. Load the root convenience graph for validator bindings.
+Use `ismsch:translatedToShape` for portable Core checks, `ismsch:extensionShape`
+for the complete ordered instance profile and `ismsch:resultShape` for evidence.
+Rebuild with `npm run compile:rdf` after generation. The extension requires
+ordered RDF with text nodes and lexical attributes. Regenerate projections
+from source when a previous conversion discarded order or repeated values.
+See [RDF validation](USAGE.md#validate-rdf-without-a-source-xml-document).
+
+## Schema assembly
+
 The unreleased transformer now assembles one schema ontology per XSD target
 namespace. This replaces document identities derived from relative filenames
 and assembly folders. See [README](README.md#ontology-assembly-and-dependencies)
@@ -224,7 +241,7 @@ follows only the ontology's transitive source imports.
 
 ## Assembly and output changes
 
-The staged 44 XSDs produce 43 ontologies. The two SAR schemas share one ontology,
+The staged 61 domain XSDs produce 60 ontologies. The two SAR schemas share one ontology,
 retaining both sets of definitions and source metadata. Metadata values from
 multiple files are combined; differing values are not silently discarded.
 Ontology imports follow declared namespaces rather than directory-derived
@@ -241,7 +258,16 @@ out/jsonld/standalone/Schema/ISM/CVEGenerated/CVEnumISMSAR.jsonld
 The two SAR source paths both contain the same assembled SAR ontology. Manifests
 list both as alternate artifact locations with the same graph identifier and
 payload hash. Load one artifact per graph identifier to avoid duplicate ingestion.
-The staged sources yield 44 schema artifact locations for 43 ontologies per mode.
+The staged sources yield 61 schema artifact locations for 60 ontologies per mode.
+
+The public EDH baseline replaces synthetic membership data with the primary
+ISMCAT taxonomy. Replace the development graph with
+`https://ns.dni.ic.gov/taxonomy/catt/tetragraph/graph/memberships/202211`
+and use the supplied membership choices without expanding organization tokens.
+The public SAR code list excludes the two local additions. Regenerate affected
+graphs from the [staged sources](USAGE.md#setup-and-local-sources).
+In AUTHCAT, `ac` identifies the schema and `authcattype` identifies its vocabulary.
+IC-SF block sizes and hash algorithms have separate enumeration datatypes.
 
 Other formats use the same relative paths. Schema graphs use
 `<ontology URI>/graph/<mode>`. TriG/TDF manifests, payloads and hashes therefore

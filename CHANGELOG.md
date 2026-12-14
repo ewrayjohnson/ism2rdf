@@ -8,7 +8,25 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Evaluate all 474 staged assertions from ordered RDF with a custom SHACL
+  constraint component. Compare XML and RDF findings on instance and
+  companion data variants and emit a per-assertion conformance record.
+  See [RDF validation](USAGE.md#validate-rdf-without-a-source-xml-document).
+
+- Bind all nine staged Schematron families to the published validators.
+  Emit a coverage inventory, SHACL constraints and JSON-LD run evidence.
+  Include the denormalized taxonomy required by the ISM validator.
+  See [validation and conformance tests](USAGE.md#schematron-validation)
+  and [identifier migration](MIGRATION.md#schematron-identifiers).
+
 ### Changed
+
+- Stage the public IC-EDH Convenience release and its primary ISMCAT taxonomy.
+  Record SHA-256 digests for the selected sources and compare published CVE
+  literals with generated SKOS notation. Resolve AUTHCAT's local prefix reuse
+  and keep IC-SF block sizes and hash algorithms in separate schemes.
 
 - Restrict the CCO bridge's ISM domain assertion to classification while retaining
   all five datatype ranges. Package a SHACL-AF SPARQL rule for subject typing via

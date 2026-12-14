@@ -5,7 +5,24 @@
 
 ism2rdf transforms IC XML Schema Definition (XSD) and Schematron source files published by the [U.S. Intelligence Community CIO (IC CIO)](https://www.dni.gov/index.php/who-we-are/organizations/ic-cio/ic-technical-specifications) into RDF/OWL/SKOS representations, plus XSD-derived SHACL constraints, for use in Linked Data, semantic reasoning, and ontology-driven validation systems.
 
-XSD conversion is the primary pipeline. Schematron is processed as a supplementary input that records constraint rules in RDF and lowers a supported subset to SHACL. This is a transformer, not a complete XML validator or an authorization engine.
+All 474 concrete Schematron assertions in the staged public EDH release run on ordered RDF through the supplied SHACL extension. The RDF runtime evaluates the instance without the original XML document, publisher stylesheet or a previous validation report. [Run RDF validation](USAGE.md#validate-rdf-without-a-source-xml-document).
+
+## Production readiness
+
+**Engineering use only.** The [14 December 2026 report](PRODUCTION-READINESS.md) recommends holding authoritative publication and enclave deployment. Retain approved XML procedures for operational exchanges. The assessment covered uncommitted changes based on `f8421ec` and the December 2022 public IC-EDH Convenience distribution. Package version 1.0.0 alone does not identify that build.
+
+> **Check whether the required rules actually ran.** With `<doc/>` and the AUTHCAT profile, the XML command returned exit 0 and `no-errors` with `firedRules: 0`. The RDF command returned exit 2 for the projected input. Treat an unexpected zero-rule result as incomplete. Record any approved exclusion for the profile.
+
+| Assessment result | Release implication |
+| --- | --- |
+| Build, lint and all 86 Node test entries passed. The XML and RDF paths share SaxonJS. | Repeat the rule comparisons with an independent processor before claiming portability. |
+| All 1,125 TriG files matched after canonicalization. Of these, 114 differed in text. | Compare canonical datasets for graph equivalence and signed checksums for delivery integrity. |
+| All nine compiled programs differed across builds. The source and consumer installs selected different core-js versions. | Pin deployment dependencies and verify the exact 69-file validation bundle. |
+| Both installs used a populated npm cache. | Verify installation from an empty cache with external access disabled before disconnected deployment. |
+
+The [approval conditions](PRODUCTION-READINESS.md#conditions-for-production-approval) cover validation outcomes, release identity, independent verification, recovery and support ownership. See the [report PDF](output/pdf/PRODUCTION-READINESS.pdf) and [whitepaper assessment](TRANSFORMER-RATIONALE.md#production-readiness-assessment).
+
+## Implementation notes
 
 Implementation and tests are Node.js-only. Do not introduce Python code or Python
 runtime/test dependencies. Membership XSD validation uses an npm-packaged
@@ -47,15 +64,42 @@ CVE coverage. CVEs contain no membership facts. See
 [Tetragraph membership XML](USAGE.md#tetragraph-membership-xml)
 for input, output, and semantic boundaries.
 
-### From each Schematron document (supplementary)
+### Schematron rule graphs and validation
 
 Schematron processing runs alongside XSD processing and captures the IC's published rule set in RDF form for use by validators and reviewers.
 
 - Source-faithful RDF for Schematron schemas, namespaces, includes, phases, patterns, rules, asserts, and reports.
 - Resolved abstract-pattern rules (`ismsch:ResolvedRule`) with parameter substitution.
-- SHACL shapes for the safely translatable subset (`sh:minCount`, `sh:hasValue`, `sh:pattern`).
+- SHACL Core shapes for selected attribute and child-count checks, full instance validation through the XPath constraint component, and separate evidence shapes for reported XML failures.
+- A coverage inventory in `out/schematron-coverage.json` linking constraints, validator digests, active patterns and retired files.
 - Preservation markers (`ismsch:translationStatus`, `ismsch:translationReason`) on constraints that cannot be auto-translated.
 - Schema-term alignment links (`ismsch:alignsToSchemaTerm`) connecting rule expressions back to the schema attributes they reference.
+
+#### What the conformance tests verify
+
+The staged public EDH release has nine Schematron entry points. They reach 501 of 619 documents. The inventory accounts separately for 118 files in deleted directories. Resolving pattern parameters and inherited rules yields **474 concrete assertions**, including 440 in ISM.
+
+| Layer | Verified behavior |
+| --- | --- |
+| Published XML validators | All 474 assertions match executable conditions and diagnostic templates. The suite runs nine default stylesheets and nine ISM phase variants. |
+| SHACL on JSON-LD reports | Each of 474 evidence shapes accepts a clean run and detects its own injected failure. Tests also compare the full set of failures and severities. |
+| SHACL Core on RDF | 20 portable constraints, including eight in ISM, agree with the paired XML examples. |
+| SHACL extension on RDF | All 474 assertions, including those 20, produced matching failures on XML and RDF. The suite compares application counts and each finding’s ID, location and severity. |
+| Positive cases | 468 assertions passed on a matching occurrence. Six prohibit their triggering context. Tests verify that removing the condition clears the finding. |
+
+**Choose the processor carefully.** A Core-only validator can skip the extension. For full coverage, use the supplied `ismsch:XPathConstraintComponent` and an ordered RDF instance that preserves lexical values and sibling order. The component runs compiled XPath against an in-memory tree built from triples. Its reference data comes from RDF projections of the release dependencies. It cannot recover information lost in a flattened graph.
+
+Run `npm test` to rebuild, compile and execute the suites. Inspect `out/schematron-conformance.json` for a failure and positive case per assertion. The [test procedure](USAGE.md#conformance-evidence) identifies synthetic companion releases, phase selection and the six prohibited contexts. These results cover the tested release and fixtures.
+
+To compare the two validation paths on a public EDH example after the build, run
+
+```sh
+npm run --silent project:rdf -- test/fixtures/IC-EDH/internal_edh.xml > internal.nt
+npm run --silent validate:rdf -- IC-EDH/IC-EDH_XML.xsl internal.nt > report.nt
+npm run --silent validate:schematron -- IC-EDH/IC-EDH_XML.xsl test/fixtures/IC-EDH/internal_edh.xml
+```
+
+Each command selects only the indicated family. Run the other validators required by your exchange profile. See the [whitepaper](TRANSFORMER-RATIONALE.md#what-the-conformance-tests-establish) for the implications for release acceptance.
 
 ### Processing Pipeline
 
@@ -63,10 +107,10 @@ XSD processing is the main pipeline; Schematron processing runs as a deferred pa
 
 1. Load staged XSDs from `.ciartifacts/Schema` and walk imports/includes.
 2. Emit OWL, SKOS, custom datatypes, SHACL `sh:pattern` shapes, and ontology header metadata for every schema.
-3. Discover Schematron references from XSD `xml-model` processing instructions; parse the Schematron schemas and recursively resolve `<include>` chains.
+3. Discover each staged Schematron schema root and recursively resolve its includes. XSD processing instructions alone omit rule families.
 4. Emit source-faithful Schematron RDF, then run the deferred enhancement passes:
    - abstract-pattern instantiation (`ismsch:ResolvedRule`),
-   - safe-subset SHACL translation,
+   - portable SHACL Core translation and extension bindings for the full rule set,
    - constraint preservation metadata,
    - rule-to-schema alignment extraction.
 5. Assemble XSDs by target namespace, then write each ontology standalone and with its transitive imports. Normalize resource URIs in all serializer targets (`jsonld`, `ttl`, `nt`, `trig` + `tdf`). Literal values are unchanged.
@@ -214,9 +258,9 @@ such as `CVEGenerated` remain physical output folders, not semantic namespaces.
 Files sharing a target namespace publish identical assembled content at their
 respective source-mirrored paths. The manifest records each location with the
 same graph identifier; consumers should load only one location per graph.
-The staged sources therefore produce 44 schema artifact locations for 43
+The staged sources therefore produce 61 schema artifact locations for 60
 distinct ontology graphs in each mode.
-Schematron remains document-oriented with its existing identifiers and layout.
+Schematron remains document-oriented. See the [migration notes](MIGRATION.md#schematron-identifiers) for changes to nested resource identifiers.
 The manifests enumerate the current artifacts; obsolete files are not deleted.
 
 JSON-LD, Turtle, N-Triples, TriG, TDF payloads and the copied bridge context use
@@ -316,14 +360,23 @@ Ensure the intended source files are present in these folders before running:
 
 ```
 .ciartifacts/
-├── Schema/           # XSD schemas (maps from ISM/Schema/ inside ZIP)
+├── source-manifest.json  # Archive and per-file SHA-256 digests
+├── CVE/                  # Published XML lists and their validation schemas
+├── Taxonomy/ISMCAT/      # Primary tetragraph membership XML
+├── Schema/               # Domain schemas under IC-EDH/Schema/
+│   ├── AUTHCAT/
+│   ├── IC-SF/
+│   ├── LIC/
+│   ├── MN/
+│   ├── ROLE/
 │   ├── ISM/
 │   ├── ISMCAT/
 │   ├── IC-EDH/
 │   ├── IC-ID/
 │   ├── Taxonomy/
 │   └── USAgency/
-├── Schematron/       # Schematron rules (maps from ISM/Schematron/ inside ZIP)
+├── Schematron/       # Nine rule families under IC-EDH/Schematron/
+│   ├── IC-EDH/       # EDH entry point and published validator
 │   └── ISM/
 │       ├── Lib/      # Abstract pattern libraries
 │       └── Rules/    # Concrete rules by jurisdiction and profile
@@ -332,6 +385,7 @@ Ensure the intended source files are present in these folders before running:
     └── cco-marking-bridge.jsonld
 ```
 
+See [local source selection](USAGE.md#setup-and-local-sources) for the public release and active inputs.
 The `Schema/`, `Schematron/`, and configuration files include tracked content.
 The local ignore file excludes ZIPs, downloads, legacy `schemas/`, and optional
 `source/` staging; it does not make edits to tracked payloads private.
@@ -352,8 +406,11 @@ npm run build
 ```
 
 Run `npm start` from the repository root to build JavaScript into `dist/` and
-generate RDF artifacts in `out/`. See [USAGE.md](USAGE.md#run) for direct launch
-commands and validation instructions.
+generate RDF artifacts in `out/`. For full RDF validation, follow generation
+with `npm run compile:rdf`. The npm tarball includes the compiler scripts.
+Build the validation bundle separately or obtain a verified bundle for the
+same release. See [USAGE.md](USAGE.md#run) for direct launch commands and
+validation instructions.
 
 Current runtime behavior:
 - Uses staged folders only (`.ciartifacts/Schema` + `.ciartifacts/Schematron`, or legacy `.ciartifacts/schemas` for schema root)

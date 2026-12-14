@@ -117,12 +117,31 @@ test('ISM is independently consumable and its convenience graph includes only it
   }
 });
 
+test('AUTHCAT aliases and IC-SF default types resolve to distinct, absolute resources', async () => {
+  const auth = await read('nt/standalone/Schema/AUTHCAT/AuthorityCategory.nt');
+  assert.ok(auth.includes('<https://ns.dni.ic.gov/authcat#authorityCategory> <http://www.w3.org/2000/01/rdf-schema#range> <https://ns.dni.ic.gov/authcat/cvenum/authcattype#CVEnumAuthCatTypeValues>'));
+  const hash = await read('nt/standalone/Schema/IC-SF/HashVerification.nt');
+  const ns = 'https://ns.dni.ic.gov/sf/hashverification#';
+  for (const [name, range] of Object.entries({
+    block: 'http://www.w3.org/2001/XMLSchema#positiveInteger',
+    totalBlocks: 'http://www.w3.org/2001/XMLSchema#nonNegativeInteger',
+    blockSize: ns + 'BlockSizeTypeValues',
+    hashType: ns + 'HashTypeTypeValues',
+  })) {
+    assert.ok(hash.includes(`<${ns}${name}> <http://www.w3.org/2000/01/rdf-schema#range> <${range}>`));
+  }
+  for (const [name, count] of [['BlockSizeType', 5], ['HashTypeType', 11]]) {
+    const prefix = `<${ns}${name}> <http://www.w3.org/2004/02/skos/core#hasTopConcept>`;
+    assert.equal(hash.split('\n').filter(line => line.startsWith(prefix)).length, count);
+  }
+});
+
 test('manifests retain source artifact locations and shared ontology graph identities', async () => {
   for (const mode of ['standalone', 'convenience']) {
     const manifest = JSON.parse(await read(`trig/${mode}/manifest.json`));
     const entries = (Array.isArray(manifest) ? manifest : manifest.entries).filter(entry => entry.category === 'Schema');
-    assert.equal(entries.length, 44);
-    assert.equal(new Set(entries.map(entry => entry.graphName)).size, 43);
+    assert.equal(entries.length, 61);
+    assert.equal(new Set(entries.map(entry => entry.graphName)).size, 60);
     for (const entry of entries) {
       assert.ok(entry.graphName.endsWith('/graph/' + mode), entry.graphName);
       assert.ok(!entry.graphName.includes('CVEGenerated'));
@@ -163,7 +182,7 @@ test('assembled ontologies and their direct imports match the staged XSD declara
     if (parts[0] === 'cvenum') parts.splice(0, 2, parts[1], parts[0]);
     return parts.join('/');
   };
-  assert.equal(inventory.size, 43);
+  assert.equal(inventory.size, 60);
   for (const [namespace, imports] of inventory) {
     const relative = mapped(namespace);
     const uri = 'https://ns.dni.ic.gov/' + relative;

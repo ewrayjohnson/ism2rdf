@@ -16,6 +16,8 @@ import { UriMapping } from './uri-mapping.js';
 import { taxonomyRdf } from './membership-map.js';
 import { facetKey, readConceptAnnotations, resolveConceptLabels, validateLabelConfig } from './concept-labels.js';
 import { serializeJsonld } from './jsonld-output.js';
+import { compileCheck } from './schematron-shacl.js';
+import { checkKey, readValidator, type Constraint } from './schematron-validation.js';
 
 const __filename = fileURLToPath(import.meta.url); // get the resolved path to the file
 const __dirname = path.dirname(__filename); // get the name of the directory
@@ -48,6 +50,7 @@ const IMPORTS_PROPERTY = 'owl:imports';
 const URI_PREFIX = process.env.ISM2RDF_URN_AUTHORITY ?? 'urn:us:gov:ic';
 const uriMapping = new UriMapping(URI_PREFIX, process.env.ISM2RDF_HTTPS_BASE);
 const SCHEMATRON_NS_URI = 'urn:us:gov:ic:ism2rdf:schematron#';
+const schemesBySource = new Map<string, Set<string>>();
 const DATATYPE_PROPERTY_LABEL_OVERRIDES: Record<string, string> = {
   atomicEnergyMarkings: 'Atomic Energy Markings',
   CESVersion: 'CES Version',
@@ -182,6 +185,13 @@ const trigTdfManifestEntries: TrigTdfManifestEntry[] = [];
 const globalSimpleTypeInfoByLocalName = new Map<string, SimpleTypeInfo>();
 const globalAttributeListInfoByLocalName = new Map<string, AttributeListInfo>();
 
+// The AUTHCAT schema and its imported vocabulary each use "ac" locally.
+// Keep the schema's alias and use the configured vocabulary alias in RDF.
+function schemaPrefix(prefix: string, namespace: string): string {
+  return prefix === 'ac' && namespace === 'urn:us:gov:ic:cvenum:authcat:authcattype'
+    ? 'authcattype' : prefix;
+}
+
 (async () => {
   const defaultPrefixes = JSON.parse(fs.readFileSync(path.join(INPUT_DIR, 'config', 'defaultPrefixes.json'), 'utf8'));
   for (const [prefix, iri] of Object.entries(defaultPrefixes)) {
@@ -224,10 +234,11 @@ const globalAttributeListInfoByLocalName = new Map<string, AttributeListInfo>();
   await preloadGlobalTypeAndAttributeListInfo(schemaFiles);
 
   for (const schemaFile of schemaFiles) {
-    await input(schemaFile, processed, processedSchematron);
+    await input(schemaFile, processed);
   }
 
   await writeSchemaOntologies();
+  await transformRuleSets(schematronRoot, processedSchematron, outputDir);
   const labelEntries = [...labelReport.values()];
   fs.writeFileSync(path.join(outputDir, 'concept-label-report.json'), JSON.stringify(labelEntries, null, 2) + '\n');
   const missingLabels = labelEntries.filter(entry => entry.missingLanguages.length).length;
@@ -343,7 +354,7 @@ const globalAttributeListInfoByLocalName = new Map<string, AttributeListInfo>();
       for (const [key, value] of Object.entries(attrs)) {
         if (!key.startsWith('xmlns:') || String(value).includes('-StopBrowserRendering')) continue;
         const iri = String(value);
-        uriMapping.source(iri === XML_SCHEMA_URI || iri.startsWith('urn:') ? iri + '#' : iri, key.slice(6));
+        uriMapping.source(iri === XML_SCHEMA_URI || iri.startsWith('urn:') ? iri + '#' : iri, schemaPrefix(key.slice(6), iri));
       }
       if (!attrs.targetNamespace) throw new Error(`Schema has no targetNamespace: ${schemaFilepath}`);
       schemaNamespaces.set(path.normalize(schemaFilepath), attrs.targetNamespace);
@@ -375,7 +386,7 @@ const globalAttributeListInfoByLocalName = new Map<string, AttributeListInfo>();
     }
   }
 
-  async function input(inputFilepath: string, processed: Map<string, Packages>, processedSchematron: Map<string, SchematronPackages>): Promise<Packages> {
+  async function input(inputFilepath: string, processed: Map<string, Packages>): Promise<Packages> {
     if (processed.size % 10 === 0 || !processed.has(path.normalize(inputFilepath))) {
       console.log(`[${processed.size}] Processing: ${path.basename(inputFilepath)}`);
     }
@@ -424,7 +435,7 @@ const globalAttributeListInfoByLocalName = new Map<string, AttributeListInfo>();
               if (ns.includes('-StopBrowserRendering')) {
                 return acc;
               }
-              acc[ns] = (e[0] as string).split(':')[1];
+              acc[ns] = schemaPrefix(e[0].slice(6), e[1]);
             }
             else if (!defaultNs && e[0].startsWith('xmlns')) {
               defaultNs = e[1] as string;
@@ -517,7 +528,7 @@ const globalAttributeListInfoByLocalName = new Map<string, AttributeListInfo>();
                   if (schemaNamespaces.get(importPath) !== importedNamespace) {
                     throw new Error(`Import namespace does not match schemaLocation: ${importSpec.schemaLocation} in ${inputFilepath}`);
                   }
-                  await input(importPath, processed, processedSchematron);
+                  await input(importPath, processed);
                 }
                 if (importedNamespace !== ontologyUri) {
                   ontologyDependencies.get(ontologyUri)!.add(importedNamespace);
@@ -562,7 +573,14 @@ const globalAttributeListInfoByLocalName = new Map<string, AttributeListInfo>();
                       standalone.namespaces[SHACL_URI] = 'sh';
                       standalone.g.add(attributeId, RDF_TYPE, 'owl:DatatypeProperty');
                       standalone.g.addL(attributeId, 'rdfs:label', buildDatatypePropertyLabel(attributeName));
-                      const rangeType = normalizeAttributeRangeType(attributeType, xsdPrefix);
+                      // Unprefixed type names in IC-SF use the schema's default namespace.
+                      const localType = !attributeType.includes(':') && schema.$.xmlns === schema.$.targetNamespace
+                        ? asArray(schema[`${xsdPrefix}:simpleType`]).find(t => t.$?.name === attributeType)
+                        : undefined;
+                      const restriction = localType?.[`${xsdPrefix}:restriction`]?.[0];
+                      const rangeType = restriction?.[`${xsdPrefix}:enumeration`]
+                        ? `${idPrefix}${attributeType}Values`
+                        : normalizeAttributeRangeType(restriction?.$?.base ?? attributeType, xsdPrefix);
                       standalone.g.add(attributeId, 'rdfs:range', rangeType);
 
                       const referencedTypeLocalName = toLocalName(attributeType);
@@ -722,12 +740,13 @@ const globalAttributeListInfoByLocalName = new Map<string, AttributeListInfo>();
               }
             }
 
-            let schemeId = undefined, listSource = undefined, enumSource = undefined;
+            let listSource = undefined, enumSource = undefined;
             const concepts: any = [];
-            let patterns = 0;
+            const directEnums = new Map<any, any[]>();
             const simpleTypes = schema[`${xsdPrefix}:simpleType`];
             if (simpleTypes) {
               for (const aSimpleType of simpleTypes) {
+                const start = concepts.length;
                 const handleRestrictions = (inSimpleType: any) => {
                   const restrictions = inSimpleType[`${xsdPrefix}:restriction`];
                   if (restrictions) {
@@ -757,7 +776,6 @@ const globalAttributeListInfoByLocalName = new Map<string, AttributeListInfo>();
                       if (patternSpec) {
                         const pattern = patternSpec[0]['$'].value;
                         const conceptId = defaultNs + encodeURIComponent(pattern);
-                        patterns++;
                         concepts.push({
                           pattern,
                           ...conceptText('pattern', pattern),
@@ -768,6 +786,9 @@ const globalAttributeListInfoByLocalName = new Map<string, AttributeListInfo>();
                   }
                 };
                 handleRestrictions(aSimpleType);
+                if (aSimpleType[`${xsdPrefix}:restriction`]?.[0]?.[`${xsdPrefix}:enumeration`]) {
+                  directEnums.set(aSimpleType, concepts.slice(start));
+                }
                 const union = aSimpleType[`${xsdPrefix}:union`];
                 if (union) {
                   // Handle nested xs:simpleType children inside xs:union.
@@ -800,19 +821,19 @@ const globalAttributeListInfoByLocalName = new Map<string, AttributeListInfo>();
               }
             }
 
-            const typeSource = listSource || enumSource;
-            if (typeof typeSource === 'object' && typeSource['$']) {
-              const schemeName = typeSource['$']['name'];
-              if (schemeName) {
-                schemeId = `${idPrefix}${schemeName}`;
-                const annotation = typeSource[`${xsdPrefix}:annotation`];
-                const documentation = annotation[0][`${xsdPrefix}:documentation`];
-                const description = documentation && documentation[0];
-                standalone.g.add(schemeId, RDF_TYPE, 'skos:ConceptScheme');
-                if (description) {
-                  standalone.g.addL(schemeId, 'dc:title', removeWhitespace(description));
-                }
-              }
+            // A CVE list owns its value type. Independent enumerations such as
+            // IC-SF block sizes and hash algorithms each own a separate scheme.
+            const schemes = !listSource && directEnums.size > 1 && !simpleTypes.some((t: any) => t[`${xsdPrefix}:union`])
+              ? directEnums : new Map([[listSource || enumSource, concepts]]);
+            for (const [typeSource, concepts] of schemes) {
+              if (!typeSource?.$?.name) continue;
+              const schemeId = `${idPrefix}${typeSource.$.name}`;
+              const sourceName = path.basename(inputFilepath, '.xsd');
+              if (!schemesBySource.has(sourceName)) schemesBySource.set(sourceName, new Set());
+              schemesBySource.get(sourceName)!.add(schemeId);
+              const description = typeSource[`${xsdPrefix}:annotation`]?.[0]?.[`${xsdPrefix}:documentation`]?.[0];
+              standalone.g.add(schemeId, RDF_TYPE, 'skos:ConceptScheme');
+              if (description) standalone.g.addL(schemeId, 'dc:title', removeWhitespace(description));
 
               const allowedNotationsId = `${schemeId}Values`;
               standalone.namespaces[RDFS_URI] = 'rdfs';
@@ -863,10 +884,6 @@ const globalAttributeListInfoByLocalName = new Map<string, AttributeListInfo>();
               }
             }
             delete standalone.namespaces[XML_SCHEMA_URI];
-            const schematronPath = discoverSchematronPath(text, inputFilepath, schematronRoot);
-            if (schematronPath) {
-              await inputSchematron(schematronPath, schematronRoot, outputDir, processedSchematron);
-            }
           }
         }
       }
@@ -963,66 +980,144 @@ function sha256File(filePath: string): string {
   return hash.digest('hex');
 }
 
-/**
- * Attempts to locate the Schematron file associated with an XSD by inspecting the
- * `<?xml-model ...?>` processing instruction embedded in the schema text.
- *
- * Resolution order:
- * 1. Direct resolution of the `href` value relative to the XSD file's directory.
- * 2. Extraction of the path segment after `Schematron/` and resolution under `schematronRoot`.
- * 3. Fallback to the well-known master Schematron at `<schematronRoot>/ISM/ISM_XML.sch`.
- *
- * Returns `undefined` when no `xml-model` processing instruction is found.
- */
-function discoverSchematronPath(schemaText: string, schemaPath: string, schematronRoot: string): string | undefined {
-  const xmlModelMatch = schemaText.match(/<\?xml-model\s+href="([^"]+)"[^>]*schematypens="http:\/\/purl\.oclc\.org\/dsdl\/schematron"/i);
-  if (!xmlModelMatch) {
-    return undefined;
+// XSD processing instructions do not enumerate the release. Start at each actual
+// schema, never promoting detached (including retired) patterns to active rules.
+async function transformRuleSets(root: string, processed: Map<string, SchematronPackages>, output: string) {
+  const files = listFilesRecursive(root).filter(f => f.endsWith(SCH_EXTENSION)).sort();
+  const roots = files.filter(file => /<sch:schema[\s>]/.test(fs.readFileSync(file, 'utf8').replace(/<!--[\s\S]*?-->/g, '')));
+  const relative = (file: string) => path.relative(root, file).split(path.sep).join('/');
+  const families = [];
+  for (const file of roots) {
+    const { convienence } = await inputSchematron(file, root, processed);
+    const paths = subjectsOfType(convienence, 'ismsch:SchematronDocument').map(doc => firstLiteral(convienence, doc, 'ismsch:relativePath'));
+    const base = file.slice(0, -SCH_EXTENSION.length);
+    const validators = [];
+    for (const validator of filesForValidation(base)) validators.push(await readValidator(validator, relative(validator)));
+    families.push({ source: relative(file), documents: paths.sort(), validators });
   }
 
-  const href = xmlModelMatch[1];
-  const directPath = path.normalize(path.resolve(path.dirname(schemaPath), href));
-  if (fs.existsSync(directPath)) {
-    return directPath;
-  }
-
-  const normalizedHref = href.replaceAll('\\', '/');
-  const schematronMarker = 'Schematron/';
-  const markerIndex = normalizedHref.indexOf(schematronMarker);
-  if (markerIndex >= 0) {
-    const localRelativePath = normalizedHref.substring(markerIndex + schematronMarker.length);
-    const localPath = path.normalize(path.join(schematronRoot, localRelativePath));
-    if (fs.existsSync(localPath)) {
-      return localPath;
+  // Merge raw source triples first. Enhancing an included graph before merging
+  // produces duplicate shapes and resolves templates in the wrong namespace.
+  const coverage = [];
+  for (const [file, packages] of processed) {
+    const source = relative(file);
+    const docUri = subjectsOfType(packages.standalone, 'ismsch:SchematronDocument')[0];
+    const family = families.find(f => f.documents.includes(source));
+    const bindings = new Map<string, string>();
+    const parent = family && processed.get(path.resolve(root, family.source));
+    if (parent) {
+      for (const ns of subjectsOfType(parent.standalone, 'ismsch:NamespaceDeclaration')) {
+        const prefix = firstLiteral(parent.standalone, ns, 'ismsch:prefix');
+        const uri = firstLiteral(parent.standalone, ns, 'ismsch:namespaceUri');
+        if (prefix && uri) bindings.set(prefix, uri);
+      }
+    }
+    for (const mode of ['standalone', 'convenience'] as const) {
+      const pkg = mode === 'standalone' ? packages.standalone : packages.convienence;
+      const results = applySchematronDeferredEnhancements(pkg, bindings);
+      if (mode === 'convenience' && family?.source === source) {
+        const validators = family.validators.map(v => linkValidator(pkg, docUri, v, results));
+        const main = validators.find(v => v.file === source.replace(/\.sch$/, '.xsl'));
+        if (main && main.constraints.length !== results.filter(c => !c.template).length) {
+          throw new Error('Incomplete default validator coverage for ' + source);
+        }
+        const runClass = docUri + '#ValidationRun';
+        const component = 'ismsch:XPathConstraintComponent';
+        pkg.g.add(component, 'rdf:type', 'sh:ConstraintComponent');
+        pkg.g.add(component, 'sh:parameter', 'ismsch:assertionParameter');
+        pkg.g.add('ismsch:assertionParameter', 'sh:path', 'ismsch:xpathAssertion');
+        for (const row of results) {
+          if (!row.template && validators.some(v => v.constraints.includes(uriMapping.uri(row.id)))) {
+            emitResultShape(pkg, runClass, row);
+            // Target the projected instance document independently of SVRL.
+            const shape = row.id + '/xpath-shape';
+            pkg.g.add(row.id, 'ismsch:extensionShape', shape);
+            pkg.g.add(shape, 'rdf:type', 'sh:NodeShape');
+            pkg.g.add(shape, 'sh:targetClass', 'ismsch:Document');
+            pkg.g.add(shape, 'ismsch:xpathAssertion', row.id);
+            pkg.g.add(shape, 'sh:severity', row.severity === 'warning' ? 'sh:Warning' : 'sh:Violation');
+            pkg.g.addL(shape, 'sh:message', firstLiteral(pkg, row.id, 'ismsch:text') || row.pattern);
+          }
+        }
+        const extensionShapes = subjectsOfType(pkg, 'sh:NodeShape')
+          .filter(shape => objectsOf(pkg, shape, 'ismsch:xpathAssertion').length > 0).length;
+        coverage.push({ ...family, runClass: uriMapping.uri(runClass), validators, extensionShapes,
+          constraints: results.map(row => ({ ...row, id: uriMapping.uri(row.id), patternUri: uriMapping.uri(row.patternUri) })) });
+      }
+      await writeGraphPackage(pkg, path.dirname(source), path.basename(file, SCH_EXTENSION), mode, docUri);
     }
   }
-
-  const ismFallback = path.join(schematronRoot, 'ISM', 'ISM_XML.sch');
-  return fs.existsSync(ismFallback) ? ismFallback : undefined;
+  const detached = files.filter(file => !processed.has(file)).map(relative);
+  const constraints = coverage.flatMap(f => f.constraints.filter(c => !c.template));
+  const mapped = new Set(coverage.flatMap(f => f.validators.flatMap(v => v.constraints)));
+  const summary = { concrete: constraints.length, native: constraints.filter(c => mapped.has(c.id)).length,
+    shacl: constraints.filter(c => c.status === 'translated').length,
+    shaclExtension: coverage.reduce((count, f) => count + f.extensionShapes, 0) };
+  console.log('Schematron coverage:', summary);
+  fs.writeFileSync(path.join(output, 'schematron-coverage.json'), JSON.stringify({
+    summary, families: coverage, detached, vocabulary: uriMapping.uri(SCHEMATRON_NS_URI),
+  }, null, 2) + '\n');
 }
 
-/**
- * Parses a single Schematron (`.sch`) file and converts it to RDF, writing both
- * `standalone` (self-contained) and `convenience` (includes merged inline) output graphs.
- *
- * The emitted RDF captures:
- * - Schema-level metadata: `ismsch:SchematronDocument`, `dc:title`, `ismsch:relativePath`,
- *   `ismsch:queryBinding`.
- * - Execution phases parsed from the `<?schematron-phases phaseids="...">` processing
- *   instruction as `ismsch:ExecutionPhase` resources.
- * - Namespace declarations as `ismsch:NamespaceDeclaration` resources.
- * - Patterns (`ismsch:Pattern` / `ismsch:AbstractPattern`), rules (`ismsch:Rule`),
- *   asserts (`ismsch:Assert`), and reports (`ismsch:Report`), preserving `id`,
- *   `context`, `test`, `flag`, `role`, and human-readable text.
- * - `sch:include` chains, resolved recursively; each included file is processed and
- *   its URI linked via `ismsch:includes`.
- *
- * Already-processed files (by normalised path) are returned from the map without
- * re-parsing, preventing duplicate processing for shared included libraries.
- */
-async function inputSchematron(inputPath: string, schematronRoot: string, outputDir: string, processedSchematron: Map<string, SchematronPackages>): Promise<SchematronPackages> {
+// Evidence checks target a run. Instance checks target a separate document.
+function emitResultShape(pkg: Package, runClass: string, row: Constraint) {
+  const shape = row.id + '/result-shape';
+  const failed = shape + '/failed';
+  pkg.g.add(row.id, 'ismsch:resultShape', shape);
+  pkg.g.add(shape, 'rdf:type', 'sh:NodeShape');
+  pkg.g.add(shape, 'sh:targetClass', runClass);
+  pkg.g.add(shape, 'sh:not', failed);
+  pkg.g.add(failed, 'sh:property', failed + '/property');
+  pkg.g.add(failed + '/property', 'sh:path', 'ismsch:failedConstraint');
+  pkg.g.add(failed + '/property', 'sh:hasValue', row.id);
+  pkg.g.add(shape, 'sh:severity', row.severity === 'warning' ? 'sh:Warning' : 'sh:Violation');
+  pkg.g.addL(shape, 'sh:message', firstLiteral(pkg, row.id, 'ismsch:text') || row.pattern);
+}
+
+function linkValidator(pkg: Package, doc: string, validator: Awaited<ReturnType<typeof readValidator>>, rows: Constraint[]) {
+  const { checks, ...info } = validator;
+  const uri = doc + '#validator-' + encodeURIComponent(info.file);
+  pkg.g.add(doc, 'ismsch:hasValidator', uri);
+  pkg.g.add(uri, 'rdf:type', 'ismsch:CompiledValidator');
+  pkg.g.addL(uri, 'ismsch:relativePath', info.file);
+  pkg.g.addL(uri, 'ismsch:sha256', info.sha256);
+  const available = [...checks];
+  const constraints = [];
+  const activation = uri + '/activation';
+  pkg.g.add(activation, 'rdf:type', 'sh:NodeShape');
+  pkg.g.add(activation, 'sh:targetClass', uri + '/Run');
+  const required = new Set<string>();
+  for (const row of rows) {
+    if (row.template || !info.patterns.includes(row.pattern)) continue;
+    const index = available.indexOf(checkKey(row.pattern, row.context, row.test, row.kind));
+    if (index < 0) throw new Error('Validator missing check for ' + row.id + ' in ' + info.file);
+    available.splice(index, 1);
+    constraints.push(uriMapping.uri(row.id));
+    pkg.g.add(row.id, 'ismsch:enforcedBy', uri);
+    if (!required.has(row.pattern)) {
+      required.add(row.pattern);
+      const prop = activation + '/' + encodeURIComponent(row.pattern);
+      pkg.g.add(activation, 'sh:property', prop);
+      pkg.g.add(prop, 'sh:path', 'ismsch:activatedPattern');
+      pkg.g.add(prop, 'sh:hasValue', row.patternUri);
+    }
+  }
+  if (available.length) throw new Error('Unmapped validator check in ' + info.file + ': ' + available[0]);
+  if (required.size !== info.patterns.length) throw new Error('Incomplete pattern inventory: ' + info.file);
+  return { ...info, id: uriMapping.uri(uri), constraints };
+}
+
+function filesForValidation(base: string) {
+  const dir = path.dirname(base);
+  const name = path.basename(base);
+  return fs.readdirSync(dir).filter(f => f === name + '.xsl' || (f.startsWith(name + '-') && f.endsWith('-phase.xsl')))
+    .sort().map(f => path.join(dir, f));
+}
+
+async function inputSchematron(inputPath: string, schematronRoot: string, processedSchematron: Map<string, SchematronPackages>, chain: string[] = []): Promise<SchematronPackages> {
   const normalizedPath = path.normalize(inputPath);
-  console.log(`[SCH] Processing: ${path.basename(normalizedPath)}`);
+  if (chain.includes(normalizedPath)) throw new Error('Circular Schematron include: ' + [...chain, normalizedPath].join(' -> '));
+  if (path.relative(schematronRoot, normalizedPath).startsWith('..')) throw new Error('Schematron include outside source tree: ' + normalizedPath);
   const existing = processedSchematron.get(normalizedPath);
   if (existing) {
     return existing;
@@ -1055,7 +1150,9 @@ async function inputSchematron(inputPath: string, schematronRoot: string, output
   }
 
   const text = fs.readFileSync(normalizedPath, 'utf8');
-  const json = await xml2js.parseStringPromise(text);
+  const json = await xml2js.parseStringPromise(text, {
+    explicitChildren: true, preserveChildrenOrder: true, charsAsChildren: true,
+  });
 
   const docUri = `${URI_PREFIX}:schematron:${path.relative(schematronRoot, normalizedPath)
     .replaceAll(path.sep, ':')
@@ -1071,14 +1168,11 @@ async function inputSchematron(inputPath: string, schematronRoot: string, output
     .split(/\s+/)
     .filter(Boolean);
 
-  let processedSchemaRoot = false;
-  for (const [rootKey, rootValue] of Object.entries(json as Record<string, any>)) {
-    if (!rootKey.endsWith(':schema')) {
-      continue;
-    }
-    processedSchemaRoot = true;
-
-    const schema = rootValue as any;
+  standalone.g.addL(docUri, 'ismsch:sourceXml', text);
+  standalone.g.addL(docUri, 'ismsch:sha256', sha256File(normalizedPath));
+  if (!json['sch:schema'] && !json['sch:pattern']) throw new Error('Unsupported Schematron root: ' + normalizedPath);
+  {
+    const schema = json['sch:schema'] ?? { 'sch:pattern': [json['sch:pattern']] };
     const schemaUri = `${docUri}#schema`;
     standalone.g.add(schemaUri, 'rdf:type', 'ismsch:Schema');
     standalone.g.add(docUri, 'ismsch:definesSchema', schemaUri);
@@ -1090,7 +1184,7 @@ async function inputSchematron(inputPath: string, schematronRoot: string, output
 
     for (const namespaceNode of asArray(schema['sch:ns'])) {
       const ns = namespaceNode.$ ?? {};
-      const nsUri = `${schemaUri}#ns-${encodeURIComponent(ns.prefix ?? 'unknown')}`;
+      const nsUri = `${schemaUri}/ns-${encodeURIComponent(ns.prefix ?? 'unknown')}`;
       standalone.g.add(nsUri, 'rdf:type', 'ismsch:NamespaceDeclaration');
       standalone.g.add(schemaUri, 'ismsch:hasNamespaceDeclaration', nsUri);
       if (ns.prefix) {
@@ -1110,7 +1204,7 @@ async function inputSchematron(inputPath: string, schematronRoot: string, output
       patternIndex += 1;
       const patternAttributes = patternNode.$ ?? {};
       const patternId = patternAttributes.id ?? `pattern-${patternIndex}`;
-      const patternUri = `${schemaUri}#pattern-${encodeURIComponent(patternId)}`;
+      const patternUri = `${schemaUri}/pattern-${encodeURIComponent(patternId)}`;
       patternUriById.set(patternId, patternUri);
       standalone.g.add(patternUri, 'rdf:type', 'ismsch:Pattern');
       standalone.g.add(schemaUri, 'ismsch:hasPattern', patternUri);
@@ -1130,7 +1224,7 @@ async function inputSchematron(inputPath: string, schematronRoot: string, output
         paramIndex += 1;
         const paramAttributes = paramNode.$ ?? {};
         const paramName = paramAttributes.name ?? `param-${paramIndex}`;
-        const paramUri = `${patternUri}#param-${encodeURIComponent(paramName)}-${paramIndex}`;
+        const paramUri = `${patternUri}/param-${encodeURIComponent(paramName)}-${paramIndex}`;
         standalone.g.add(paramUri, 'rdf:type', 'ismsch:Parameter');
         standalone.g.add(patternUri, 'ismsch:hasParameter', paramUri);
         standalone.g.addL(paramUri, 'ismsch:paramName', paramName);
@@ -1145,7 +1239,7 @@ async function inputSchematron(inputPath: string, schematronRoot: string, output
         ruleIndex += 1;
         const ruleAttributes = ruleNode.$ ?? {};
         const ruleId = ruleAttributes.id ?? `rule-${ruleIndex}`;
-        const ruleUri = `${patternUri}#rule-${encodeURIComponent(ruleId)}`;
+        const ruleUri = `${patternUri}/rule-${encodeURIComponent(ruleId)}`;
         standalone.g.add(ruleUri, 'rdf:type', 'ismsch:Rule');
         standalone.g.add(patternUri, 'ismsch:hasRule', ruleUri);
         standalone.g.addL(ruleUri, 'ismsch:ruleId', ruleId);
@@ -1163,7 +1257,7 @@ async function inputSchematron(inputPath: string, schematronRoot: string, output
           extendIndex += 1;
           const extendsAttributes = extendsNode.$ ?? {};
           const extendsRule = extendsAttributes.rule;
-          const extendsUri = `${ruleUri}#extends-${extendIndex}`;
+          const extendsUri = `${ruleUri}/extends-${extendIndex}`;
           standalone.g.add(extendsUri, 'rdf:type', 'ismsch:RuleExtension');
           standalone.g.add(ruleUri, 'ismsch:hasExtension', extendsUri);
           if (extendsRule) {
@@ -1176,7 +1270,7 @@ async function inputSchematron(inputPath: string, schematronRoot: string, output
         for (const assertNode of asArray(ruleNode['sch:assert'])) {
           assertIndex += 1;
           const assertAttributes = assertNode.$ ?? {};
-          const assertUri = `${ruleUri}#assert-${assertIndex}`;
+          const assertUri = `${ruleUri}/assert-${assertIndex}`;
           standalone.g.add(assertUri, 'rdf:type', 'ismsch:Assert');
           standalone.g.add(ruleUri, 'ismsch:hasAssert', assertUri);
           if (assertAttributes.test) {
@@ -1198,7 +1292,7 @@ async function inputSchematron(inputPath: string, schematronRoot: string, output
         for (const reportNode of asArray(ruleNode['sch:report'])) {
           reportIndex += 1;
           const reportAttributes = reportNode.$ ?? {};
-          const reportUri = `${ruleUri}#report-${reportIndex}`;
+          const reportUri = `${ruleUri}/report-${reportIndex}`;
           standalone.g.add(reportUri, 'rdf:type', 'ismsch:Report');
           standalone.g.add(ruleUri, 'ismsch:hasReport', reportUri);
           if (reportAttributes.test) {
@@ -1225,7 +1319,7 @@ async function inputSchematron(inputPath: string, schematronRoot: string, output
         phaseIndex += 1;
         const phaseAttributes = phaseNode.$ ?? {};
         const phaseId = phaseAttributes.id ?? `phase-${phaseIndex}`;
-        const phaseUri = `${schemaUri}#phase-${encodeURIComponent(phaseId)}`;
+        const phaseUri = `${schemaUri}/phase-${encodeURIComponent(phaseId)}`;
         standalone.g.add(phaseUri, 'rdf:type', 'ismsch:ExecutionPhase');
         standalone.g.add(docUri, 'ismsch:hasExecutionPhase', phaseUri);
         standalone.g.add(schemaUri, 'ismsch:hasPhase', phaseUri);
@@ -1236,7 +1330,7 @@ async function inputSchematron(inputPath: string, schematronRoot: string, output
           activationIndex += 1;
           const activeAttributes = activeNode.$ ?? {};
           const activePatternId = activeAttributes.pattern ?? `pattern-${activationIndex}`;
-          const activeUri = `${phaseUri}#active-${encodeURIComponent(activePatternId)}-${activationIndex}`;
+          const activeUri = `${phaseUri}/active-${encodeURIComponent(activePatternId)}-${activationIndex}`;
           standalone.g.add(activeUri, 'rdf:type', 'ismsch:PhaseActivation');
           standalone.g.add(phaseUri, 'ismsch:hasActivation', activeUri);
           standalone.g.addL(activeUri, 'ismsch:activePatternId', activePatternId);
@@ -1258,7 +1352,7 @@ async function inputSchematron(inputPath: string, schematronRoot: string, output
       }
     } else {
       for (const phaseId of phaseIdsFromPi) {
-        const phaseUri = `${schemaUri}#phase-${encodeURIComponent(phaseId)}`;
+        const phaseUri = `${schemaUri}/phase-${encodeURIComponent(phaseId)}`;
         standalone.g.add(phaseUri, 'rdf:type', 'ismsch:ExecutionPhase');
         standalone.g.add(docUri, 'ismsch:hasExecutionPhase', phaseUri);
         standalone.g.add(schemaUri, 'ismsch:hasPhase', phaseUri);
@@ -1266,13 +1360,12 @@ async function inputSchematron(inputPath: string, schematronRoot: string, output
       }
     }
 
+    const merged = new Set<string>();
     for (const includeNode of asArray(schema['sch:include'])) {
       const includeAttributes = includeNode.$ ?? {};
-      if (!includeAttributes.href) {
-        continue;
-      }
+      if (!includeAttributes.href) throw new Error('Missing Schematron include href: ' + normalizedPath);
       const includePath = path.normalize(path.join(path.dirname(normalizedPath), includeAttributes.href));
-      const includeUri = `${schemaUri}#include-${encodeURIComponent(includeAttributes.href)}`;
+      const includeUri = `${schemaUri}/include-${encodeURIComponent(includeAttributes.href)}`;
       standalone.g.add(includeUri, 'rdf:type', 'ismsch:Include');
       standalone.g.add(schemaUri, 'ismsch:includes', includeUri);
       standalone.g.addL(includeUri, 'ismsch:href', includeAttributes.href);
@@ -1280,150 +1373,14 @@ async function inputSchematron(inputPath: string, schematronRoot: string, output
         .replaceAll(path.sep, ':')
         .replace(new RegExp(`${SCH_EXTENSION}$`), '')}`);
 
-      const imported = await inputSchematron(includePath, schematronRoot, outputDir, processedSchematron);
+      const imported = await inputSchematron(includePath, schematronRoot, processedSchematron, [...chain, normalizedPath]);
       standalone.imports[includeAttributes.href] = [includePath, imported.standalone];
-      mergeSchematron(new Set<string>(), includePath, convienence, imported.standalone);
-    }
-  }
-
-  // Many included Schematron files are root <sch:pattern> documents instead of <sch:schema>.
-  // Capture those as a synthetic schema container so pattern/rule/param/extends metadata isn't lost.
-  if (!processedSchemaRoot) {
-    const schemaUri = `${docUri}#schema`;
-    standalone.g.add(schemaUri, 'rdf:type', 'ismsch:Schema');
-    standalone.g.add(docUri, 'ismsch:definesSchema', schemaUri);
-
-    let patternIndex = 0;
-    for (const [rootKey, rootValue] of Object.entries(json as Record<string, any>)) {
-      if (!rootKey.endsWith(':pattern')) {
-        continue;
-      }
-      for (const patternNode of asArray(rootValue as any)) {
-        patternIndex += 1;
-        const patternAttributes = patternNode.$ ?? {};
-        const patternId = patternAttributes.id ?? `pattern-${patternIndex}`;
-        const patternUri = `${schemaUri}#pattern-${encodeURIComponent(patternId)}`;
-        standalone.g.add(patternUri, 'rdf:type', 'ismsch:Pattern');
-        standalone.g.add(schemaUri, 'ismsch:hasPattern', patternUri);
-        standalone.g.addL(patternUri, 'ismsch:patternId', patternId);
-        if (patternAttributes.abstract === 'true') {
-          standalone.g.add(patternUri, 'rdf:type', 'ismsch:AbstractPattern');
-        }
-        if (patternAttributes['is-a']) {
-          standalone.g.addL(patternUri, 'ismsch:instantiatesPattern', patternAttributes['is-a']);
-        }
-
-        addParagraphNodes(patternUri, asArray(patternNode['sch:p']), 'pattern-p');
-        addVariableNodes(patternUri, asArray(patternNode['sch:let']), 'pattern-let');
-
-        let paramIndex = 0;
-        for (const paramNode of asArray(patternNode['sch:param'])) {
-          paramIndex += 1;
-          const paramAttributes = paramNode.$ ?? {};
-          const paramName = paramAttributes.name ?? `param-${paramIndex}`;
-          const paramUri = `${patternUri}#param-${encodeURIComponent(paramName)}-${paramIndex}`;
-          standalone.g.add(paramUri, 'rdf:type', 'ismsch:Parameter');
-          standalone.g.add(patternUri, 'ismsch:hasParameter', paramUri);
-          standalone.g.addL(paramUri, 'ismsch:paramName', paramName);
-          if (paramAttributes.value) {
-            const value = String(paramAttributes.value);
-            standalone.g.addL(paramUri, 'ismsch:paramValue', value);
-            linkCveDependencies(paramUri, value);
-          }
-        }
-
-        let ruleIndex = 0;
-        for (const ruleNode of asArray(patternNode['sch:rule'])) {
-          ruleIndex += 1;
-          const ruleAttributes = ruleNode.$ ?? {};
-          const ruleId = ruleAttributes.id ?? `rule-${ruleIndex}`;
-          const ruleUri = `${patternUri}#rule-${encodeURIComponent(ruleId)}`;
-          standalone.g.add(ruleUri, 'rdf:type', 'ismsch:Rule');
-          standalone.g.add(patternUri, 'ismsch:hasRule', ruleUri);
-          standalone.g.addL(ruleUri, 'ismsch:ruleId', ruleId);
-          if (ruleAttributes.context) {
-            standalone.g.addL(ruleUri, 'ismsch:context', ruleAttributes.context);
-          }
-          if (ruleAttributes.abstract === 'true') {
-            standalone.g.add(ruleUri, 'rdf:type', 'ismsch:AbstractRule');
-          }
-
-          addVariableNodes(ruleUri, asArray(ruleNode['sch:let']), 'rule-let');
-
-          let extendIndex = 0;
-          for (const extendsNode of asArray(ruleNode['sch:extends'])) {
-            extendIndex += 1;
-            const extendsAttributes = extendsNode.$ ?? {};
-            const extendsRule = extendsAttributes.rule;
-            const extendsUri = `${ruleUri}#extends-${extendIndex}`;
-            standalone.g.add(extendsUri, 'rdf:type', 'ismsch:RuleExtension');
-            standalone.g.add(ruleUri, 'ismsch:hasExtension', extendsUri);
-            if (extendsRule) {
-              standalone.g.addL(extendsUri, 'ismsch:extendsRule', extendsRule);
-              standalone.g.addL(ruleUri, 'ismsch:extendsRule', extendsRule);
-            }
-          }
-
-          let assertIndex = 0;
-          for (const assertNode of asArray(ruleNode['sch:assert'])) {
-            assertIndex += 1;
-            const assertAttributes = assertNode.$ ?? {};
-            const assertUri = `${ruleUri}#assert-${assertIndex}`;
-            standalone.g.add(assertUri, 'rdf:type', 'ismsch:Assert');
-            standalone.g.add(ruleUri, 'ismsch:hasAssert', assertUri);
-            if (assertAttributes.test) {
-              standalone.g.addL(assertUri, 'ismsch:test', assertAttributes.test);
-            }
-            if (assertAttributes.flag) {
-              standalone.g.addL(assertUri, 'ismsch:flag', assertAttributes.flag);
-            }
-            if (assertAttributes.role) {
-              standalone.g.addL(assertUri, 'ismsch:role', assertAttributes.role);
-            }
-            const textValue = normalizeSchematronNodeText(assertNode);
-            if (textValue) {
-              standalone.g.addL(assertUri, 'ismsch:text', textValue);
-            }
-          }
-
-          let reportIndex = 0;
-          for (const reportNode of asArray(ruleNode['sch:report'])) {
-            reportIndex += 1;
-            const reportAttributes = reportNode.$ ?? {};
-            const reportUri = `${ruleUri}#report-${reportIndex}`;
-            standalone.g.add(reportUri, 'rdf:type', 'ismsch:Report');
-            standalone.g.add(ruleUri, 'ismsch:hasReport', reportUri);
-            if (reportAttributes.test) {
-              standalone.g.addL(reportUri, 'ismsch:test', reportAttributes.test);
-            }
-            if (reportAttributes.flag) {
-              standalone.g.addL(reportUri, 'ismsch:flag', reportAttributes.flag);
-            }
-            if (reportAttributes.role) {
-              standalone.g.addL(reportUri, 'ismsch:role', reportAttributes.role);
-            }
-            const textValue = normalizeSchematronNodeText(reportNode);
-            if (textValue) {
-              standalone.g.addL(reportUri, 'ismsch:text', textValue);
-            }
-          }
-        }
-      }
+      mergeSchematron(merged, includePath, convienence, imported.standalone);
     }
   }
 
   convienence.g.addAll(standalone.g);
   Object.assign(convienence.namespaces, standalone.namespaces);
-
-  // Deferred work implementation: expand abstract pattern instantiations,
-  // emit SHACL for safely translatable constraints, and add schema-term alignments.
-  applySchematronDeferredEnhancements(standalone);
-  applySchematronDeferredEnhancements(convienence);
-
-  const relativeDir = path.relative(schematronRoot, path.dirname(normalizedPath));
-  const basename = path.basename(normalizedPath, SCH_EXTENSION);
-  await writeGraphPackage(convienence, relativeDir, basename, 'convenience', docUri);
-  await writeGraphPackage(standalone, relativeDir, basename, 'standalone', docUri);
 
   return packages;
 
@@ -1432,7 +1389,7 @@ async function inputSchematron(inputPath: string, schematronRoot: string, output
     for (const pNode of paragraphNodes) {
       index += 1;
       const pAttrs = pNode?.$ ?? {};
-      const paragraphUri = `${ownerUri}#${prefix}-${index}`;
+      const paragraphUri = `${ownerUri}/${prefix}-${index}`;
       standalone.g.add(paragraphUri, 'rdf:type', 'ismsch:Paragraph');
       standalone.g.add(ownerUri, 'ismsch:hasParagraph', paragraphUri);
       if (pAttrs.class) {
@@ -1451,7 +1408,7 @@ async function inputSchematron(inputPath: string, schematronRoot: string, output
       index += 1;
       const letAttrs = letNode?.$ ?? {};
       const variableName = letAttrs.name ?? `var-${index}`;
-      const variableUri = `${ownerUri}#${prefix}-${encodeURIComponent(variableName)}-${index}`;
+      const variableUri = `${ownerUri}/${prefix}-${encodeURIComponent(variableName)}-${index}`;
       standalone.g.add(variableUri, 'rdf:type', 'ismsch:Variable');
       standalone.g.add(ownerUri, 'ismsch:hasVariable', variableUri);
       standalone.g.addL(variableUri, 'ismsch:variableName', variableName);
@@ -1469,8 +1426,9 @@ async function inputSchematron(inputPath: string, schematronRoot: string, output
       return;
     }
     for (const cveName of new Set(matches)) {
-      const cveUri = `${URI_PREFIX}:ISM:CVEGenerated:${cveName}`;
-      standalone.g.add(ownerUri, 'ismsch:dependsOnConceptScheme', cveUri);
+      for (const scheme of schemesBySource.get(cveName) ?? []) {
+        standalone.g.add(ownerUri, 'ismsch:dependsOnConceptScheme', scheme);
+      }
     }
   }
 }
@@ -1506,6 +1464,14 @@ function normalizeSchematronNodeText(node: any): string {
       return;
     }
     if (typeof candidate === 'object') {
+      if (candidate['#name'] === 'sch:value-of') {
+        values.push(`[value-of ${candidate.$.select}]`);
+        return;
+      }
+      if (candidate.$$) {
+        collect(candidate.$$);
+        return;
+      }
       if (typeof candidate._ === 'string') {
         values.push(candidate._);
       }
@@ -1542,7 +1508,7 @@ function mergeSchematron(merged: Set<string>, importPath: string, convienence: P
   if (!merged.has(importPath)) {
     merged.add(importPath);
     for (const x of Object.entries(standalone.imports)) {
-      mergeSchematron(merged, x[0] as string, convienence, x[1][1]);
+      mergeSchematron(merged, x[1][0], convienence, x[1][1]);
     }
     Object.assign(convienence.namespaces, standalone.namespaces);
     convienence.g.addAll(standalone.g);
@@ -1555,20 +1521,37 @@ function mergeSchematron(merged: Set<string>, importPath: string, convienence: P
  * 2) SHACL translation for a safe constraint subset (with preservation markers otherwise)
  * 3) alignment links from rule/assert/report expressions to schema-term candidate IRIs
  */
-function applySchematronDeferredEnhancements(pkg: Package) {
+function applySchematronDeferredEnhancements(pkg: Package, bindings: Map<string, string>) {
   pkg.namespaces[SCHEMATRON_NS_URI] = 'ismsch';
   pkg.namespaces[SHACL_URI] = 'sh';
   pkg.namespaces[RDF_URI] = 'rdf';
   pkg.namespaces[RDFS_URI] = 'rdfs';
   pkg.namespaces[XML_SCHEMA_URI + '#'] = pkg.namespaces[XML_SCHEMA_URI + '#'] ?? 'xsd';
 
-  resolveAbstractPatternInstantiations(pkg);
-  emitShaclFromSchematron(pkg);
-  emitRuleAlignmentLinks(pkg);
-
-  for (const [iri, prefix] of Object.entries(pkg.namespaces)) {
-    namespaces.add(prefix, iri);
+  for (const [iri, prefix] of Object.entries(pkg.namespaces)) namespaces.add(prefix, iri);
+  function term(name: string) {
+    const [prefix, local] = name.split(':');
+    const ns = bindings.get(prefix);
+    if (!local || !ns || !ns.startsWith(URI_PREFIX + ':') || ns.includes(':xsl:')) return undefined;
+    return ns + '#' + local;
   }
+  resolveAbstractPatternInstantiations(pkg);
+  const abstract = new Map(subjectsOfType(pkg, 'ismsch:AbstractRule').map(rule =>
+    [firstLiteral(pkg, rule, 'ismsch:ruleId'), rule]));
+  for (const rule of subjectsOfType(pkg, 'ismsch:Rule')) {
+    for (const ext of objectsOf(pkg, rule, 'ismsch:hasExtension')) {
+      const template = abstract.get(firstLiteral(pkg, ext, 'ismsch:extendsRule'));
+      if (!template) continue;
+      pkg.g.add(rule, 'ismsch:derivedFromRule', template);
+      for (const kind of ['Assert', 'Report']) {
+        cloneConstraintNodes(pkg, template, rule, 'ismsch:has' + kind, 'ismsch:' + kind,
+          'inherited-' + encodeURIComponent(ext.split('/').pop()!) + '-' + kind, new Map());
+      }
+      for (const v of objectsOf(pkg, template, 'ismsch:hasVariable')) pkg.g.add(rule, 'ismsch:hasVariable', v);
+    }
+  }
+  emitRuleAlignmentLinks(pkg, term);
+  return emitShaclFromSchematron(pkg, term);
 }
 
 function resolveAbstractPatternInstantiations(pkg: Package) {
@@ -1583,6 +1566,10 @@ function resolveAbstractPatternInstantiations(pkg: Package) {
     }
   }
 
+  for (const ref of subjectsOfType(pkg, 'ismsch:PatternReference')) {
+    const pattern = patternById.get(firstLiteral(pkg, ref, 'ismsch:patternId')!);
+    if (pattern) pkg.g.add(ref, 'ismsch:resolvesToPattern', pattern);
+  }
   for (const concretePatternUri of patternUris) {
     const abstractPatternId = firstLiteral(pkg, concretePatternUri, 'ismsch:instantiatesPattern');
     if (!abstractPatternId) {
@@ -1600,7 +1587,7 @@ function resolveAbstractPatternInstantiations(pkg: Package) {
     for (const templateRuleUri of templateRules) {
       derivedIndex += 1;
       const templateRuleId = firstLiteral(pkg, templateRuleUri, 'ismsch:ruleId') ?? `template-${derivedIndex}`;
-      const derivedRuleUri = `${concretePatternUri}#resolved-rule-${encodeURIComponent(templateRuleId)}-${derivedIndex}`;
+      const derivedRuleUri = `${concretePatternUri}/resolved-rule-${encodeURIComponent(templateRuleId)}-${derivedIndex}`;
       pkg.g.add(derivedRuleUri, 'rdf:type', 'ismsch:Rule');
       pkg.g.add(derivedRuleUri, 'rdf:type', 'ismsch:ResolvedRule');
       pkg.g.add(concretePatternUri, 'ismsch:hasRule', derivedRuleUri);
@@ -1608,6 +1595,15 @@ function resolveAbstractPatternInstantiations(pkg: Package) {
       pkg.g.add(derivedRuleUri, 'ismsch:derivedFromPattern', abstractPatternUri);
       pkg.g.addL(derivedRuleUri, 'ismsch:ruleId', `${templateRuleId}#resolved`);
 
+      for (const variable of objectsOf(pkg, templateRuleUri, 'ismsch:hasVariable')) {
+        const resolved = derivedRuleUri + '/' + variable.split('/').pop();
+        pkg.g.add(derivedRuleUri, 'ismsch:hasVariable', resolved);
+        pkg.g.add(resolved, 'rdf:type', 'ismsch:Variable');
+        for (const key of ['ismsch:variableName', 'ismsch:variableValue']) {
+          const value = firstLiteral(pkg, variable, key);
+          if (value) pkg.g.addL(resolved, key, substituteSchematronParams(value, paramMap));
+        }
+      }
       const templateContext = firstLiteral(pkg, templateRuleUri, 'ismsch:context');
       if (templateContext) {
         pkg.g.addL(derivedRuleUri, 'ismsch:context', substituteSchematronParams(templateContext, paramMap));
@@ -1619,116 +1615,62 @@ function resolveAbstractPatternInstantiations(pkg: Package) {
   }
 }
 
-function emitShaclFromSchematron(pkg: Package) {
-  const ruleUris = subjectsOfType(pkg, 'ismsch:Rule');
-  let shapeIndex = 0;
-  for (const ruleUri of ruleUris) {
-    if (hasType(pkg, ruleUri, 'ismsch:AbstractRule')) {
-      continue;
-    }
-
-    shapeIndex += 1;
-    const shapeUri = `${ruleUri}#shape-${shapeIndex}`;
-    pkg.g.add(shapeUri, 'rdf:type', 'sh:NodeShape');
-    pkg.g.add(ruleUri, 'ismsch:translatedToShape', shapeUri);
-
-    const context = firstLiteral(pkg, ruleUri, 'ismsch:context');
-    const contextAttr = extractSingleAttributeRef(context);
-    if (contextAttr) {
-      const contextPath = schemaCandidatePropertyUri(contextAttr);
-      if (contextPath) {
-        pkg.g.add(shapeUri, 'sh:targetSubjectsOf', contextPath);
+function emitShaclFromSchematron(pkg: Package, term: (name: string) => string | undefined) {
+  const rows: Constraint[] = [];
+  const g = pkg.g;
+  for (const pattern of subjectsOfType(pkg, 'ismsch:Pattern')) {
+    const rules = objectsOf(pkg, pattern, 'ismsch:hasRule');
+    const concrete = rules.filter(rule => !hasType(pkg, rule, 'ismsch:AbstractRule'));
+    for (const rule of rules) {
+      const template = hasType(pkg, pattern, 'ismsch:AbstractPattern') || !concrete.includes(rule);
+      const context = firstLiteral(pkg, rule, 'ismsch:context') ?? '';
+      for (const kind of ['Assert', 'Report']) {
+        for (const id of objectsOf(pkg, rule, 'ismsch:has' + kind)) {
+          const test = firstLiteral(pkg, id, 'ismsch:test') ?? '';
+          const severity = firstLiteral(pkg, id, 'ismsch:role') ?? firstLiteral(pkg, id, 'ismsch:flag') ?? 'error';
+          const disjoint = concrete.every(item => /^[\w.-]+:[\w.-]+$/.test(firstLiteral(pkg, item, 'ismsch:context') ?? ''))
+            && new Set(concrete.map(item => term(firstLiteral(pkg, item, 'ismsch:context')!))).size === concrete.length;
+          const check = template ? 'Abstract template' : concrete.length > 1 && !disjoint ? 'First matching rule depends on XML order'
+            : compileCheck(context.trim(), test.trim(), kind === 'Report', term);
+          const status = typeof check === 'string' ? 'preserved' : 'translated';
+          g.addL(id, 'ismsch:translationStatus', status);
+          rows.push({ id, patternUri: pattern, pattern: firstLiteral(pkg, pattern, 'ismsch:patternId')!,
+            context, test, kind, severity, template, status, reason: typeof check === 'string' ? check : undefined });
+          if (typeof check === 'string') {
+            g.addL(id, 'ismsch:translationReason', check);
+            continue;
+          }
+          const shape = id + '/shape';
+          const prop = shape + '-property';
+          g.add(rule, 'ismsch:translatedToShape', shape);
+          g.add(id, 'ismsch:translatedToShape', shape);
+          g.add(shape, 'rdf:type', 'sh:NodeShape');
+          g.add(shape, check.target, check.focus);
+          g.add(shape, 'sh:property', prop);
+          g.add(prop, 'rdf:type', 'sh:PropertyShape');
+          g.add(prop, 'sh:path', check.path);
+          g.add(prop, 'sh:severity', severity.toLowerCase() === 'warning' ? 'sh:Warning' : 'sh:Violation');
+          g.addL(prop, 'sh:message', firstLiteral(pkg, id, 'ismsch:text') || test);
+          if (check.qualifier) {
+            const q = prop + '-qualifier';
+            g.add(prop, 'sh:qualifiedValueShape', q);
+            g.add(q, 'sh:class', check.qualifier.type);
+            g.add(q, 'sh:property', q + '-attribute');
+            g.add(q + '-attribute', 'sh:path', check.qualifier.attribute);
+            g.addL(q + '-attribute', 'sh:hasValue', check.qualifier.value);
+          }
+          if (check.min !== undefined) g.addL(prop, check.qualifier ? 'sh:qualifiedMinCount' : 'sh:minCount', String(check.min));
+          if (check.max !== undefined) g.addL(prop, check.qualifier ? 'sh:qualifiedMaxCount' : 'sh:maxCount', String(check.max));
+          if (check.value !== undefined) g.addL(prop, 'sh:hasValue', check.value);
+          if (check.pattern !== undefined) g.addL(prop, 'sh:pattern', check.pattern);
+        }
       }
-    }
-
-    let translatedAny = false;
-    let constraintIndex = 0;
-    const constraintPredicates = ['ismsch:hasAssert', 'ismsch:hasReport'];
-    for (const pred of constraintPredicates) {
-      for (const constraintUri of objectsOf(pkg, ruleUri, pred)) {
-        constraintIndex += 1;
-        const test = firstLiteral(pkg, constraintUri, 'ismsch:test');
-        if (!test) {
-          continue;
-        }
-
-        const exists = test.match(/^@([A-Za-z_][\w.\-:]*)$/);
-        if (exists) {
-          const attr = exists[1];
-          const path = schemaCandidatePropertyUri(attr);
-          if (!path) {
-            pkg.g.addL(constraintUri, 'ismsch:translationStatus', 'preserved');
-            pkg.g.addL(constraintUri, 'ismsch:translationReason', 'Attribute path could not be normalized to a schema term IRI');
-            continue;
-          }
-          const propShapeUri = `${shapeUri}#property-${constraintIndex}`;
-          pkg.g.add(propShapeUri, 'rdf:type', 'sh:PropertyShape');
-          pkg.g.add(shapeUri, 'sh:property', propShapeUri);
-          pkg.g.add(propShapeUri, 'sh:path', path);
-          pkg.g.addL(propShapeUri, 'sh:minCount', '1');
-          translatedAny = true;
-          continue;
-        }
-
-        const tokenizedCount = test.match(/^count\s*\(\s*tokenize\s*\(\s*normalize-space\s*\(\s*string\s*\(\s*@([A-Za-z_][\w.\-:]*)\s*\)\s*\)\s*,\s*['"]\s+['"]\s*\)\s*\)\s*(>=|>|<=|<|=)\s*(\d+)\s*$/i);
-        if (tokenizedCount) {
-          pkg.g.addL(constraintUri, 'ismsch:translationStatus', 'preserved');
-          pkg.g.addL(constraintUri, 'ismsch:translationReason', 'Tokenized-count expressions require token projection and are preserved as source-faithful constraints');
-          continue;
-        }
-
-        const equals = test.match(/^@([A-Za-z_][\w.\-:]*)\s*=\s*['"]([^'"]+)['"]$/);
-        if (equals) {
-          const attr = equals[1];
-          const value = equals[2];
-          const path = schemaCandidatePropertyUri(attr);
-          if (!path) {
-            pkg.g.addL(constraintUri, 'ismsch:translationStatus', 'preserved');
-            pkg.g.addL(constraintUri, 'ismsch:translationReason', 'Attribute path could not be normalized to a schema term IRI');
-            continue;
-          }
-          const propShapeUri = `${shapeUri}#property-${constraintIndex}`;
-          pkg.g.add(propShapeUri, 'rdf:type', 'sh:PropertyShape');
-          pkg.g.add(shapeUri, 'sh:property', propShapeUri);
-          pkg.g.add(propShapeUri, 'sh:path', path);
-          pkg.g.addL(propShapeUri, 'sh:hasValue', value);
-          translatedAny = true;
-          continue;
-        }
-
-        const matches = test.match(/matches\s*\(\s*@([A-Za-z_][\w.\-:]*)\s*,\s*['"]([^'"]+)['"]/i);
-        if (matches) {
-          const attr = matches[1];
-          const regex = matches[2];
-          const path = schemaCandidatePropertyUri(attr);
-          if (!path) {
-            pkg.g.addL(constraintUri, 'ismsch:translationStatus', 'preserved');
-            pkg.g.addL(constraintUri, 'ismsch:translationReason', 'Attribute path could not be normalized to a schema term IRI');
-            continue;
-          }
-          const propShapeUri = `${shapeUri}#property-${constraintIndex}`;
-          pkg.g.add(propShapeUri, 'rdf:type', 'sh:PropertyShape');
-          pkg.g.add(shapeUri, 'sh:property', propShapeUri);
-          pkg.g.add(propShapeUri, 'sh:path', path);
-          pkg.g.addL(propShapeUri, 'sh:pattern', regex);
-          translatedAny = true;
-          continue;
-        }
-
-        // Preserve non-translatable constraints explicitly so no rule semantics are silently dropped.
-        pkg.g.addL(constraintUri, 'ismsch:translationStatus', 'preserved');
-        pkg.g.addL(constraintUri, 'ismsch:translationReason', 'No safe automatic SHACL mapping for this test expression');
-      }
-    }
-
-    if (!translatedAny) {
-      pkg.g.addL(shapeUri, 'ismsch:translationStatus', 'preserved');
-      pkg.g.addL(shapeUri, 'ismsch:translationReason', 'Rule captured as source-faithful RDF only');
     }
   }
+  return rows;
 }
 
-function emitRuleAlignmentLinks(pkg: Package) {
+function emitRuleAlignmentLinks(pkg: Package, term: (name: string) => string | undefined) {
   const owners = [
     ...subjectsOfType(pkg, 'ismsch:Rule'),
     ...subjectsOfType(pkg, 'ismsch:Assert'),
@@ -1757,15 +1699,14 @@ function emitRuleAlignmentLinks(pkg: Package) {
 
     for (const attr of attrs) {
       pkg.g.addL(ownerUri, 'ismsch:referencesAttribute', attr);
-      const aligned = schemaCandidatePropertyUri(attr);
+      const aligned = term(attr);
       if (aligned) {
         pkg.g.add(ownerUri, 'ismsch:alignsToSchemaTerm', aligned);
       }
     }
     for (const qname of qnames) {
       pkg.g.addL(ownerUri, 'ismsch:referencesQName', qname);
-      const local = qname.includes(':') ? qname.substring(qname.indexOf(':') + 1) : qname;
-      const aligned = schemaCandidatePropertyUri(local);
+      const aligned = term(qname);
       if (aligned) {
         pkg.g.add(ownerUri, 'ismsch:alignsToSchemaTerm', aligned);
       }
@@ -1785,7 +1726,7 @@ function cloneConstraintNodes(
   let index = 0;
   for (const sourceConstraintUri of objectsOf(pkg, fromRuleUri, linkPredicate)) {
     index += 1;
-    const targetConstraintUri = `${toRuleUri}#${fragmentPrefix}-${index}`;
+    const targetConstraintUri = `${toRuleUri}/${fragmentPrefix}-${index}`;
     pkg.g.add(targetConstraintUri, 'rdf:type', typePredicate);
     pkg.g.add(toRuleUri, linkPredicate, targetConstraintUri);
     pkg.g.add(targetConstraintUri, 'ismsch:derivedFromConstraint', sourceConstraintUri);
@@ -1814,12 +1755,12 @@ function collectPatternParams(pkg: Package, patternUri: string): Map<string, str
 }
 
 function substituteSchematronParams(text: string, paramMap: Map<string, string>): string {
-  let result = text;
-  for (const [name, value] of paramMap.entries()) {
-    const pattern = new RegExp(`\\$${name}\\b`, 'g');
-    result = result.replace(pattern, value);
-  }
-  return result;
+  // A template may interpolate a file stem as "$cveName.xml".
+  return text.replace(/\$([A-Za-z_][\w.-]*)/g, (token, name: string) => {
+    if (paramMap.has(name)) return paramMap.get(name)!;
+    const stem = name.split('.')[0];
+    return paramMap.has(stem) ? paramMap.get(stem) + name.slice(stem.length) : token;
+  });
 }
 
 function subjectsOfType(pkg: Package, typeIriOrQName: string): string[] {
@@ -1842,22 +1783,6 @@ function firstLiteral(pkg: Package, subject: string, predicate: string): string 
   return String(match._o.value ?? '');
 }
 
-function extractSingleAttributeRef(expression: string | undefined): string | undefined {
-  if (!expression) {
-    return undefined;
-  }
-  const match = expression.match(/^@([A-Za-z_][\w.\-:]*)$/);
-  return match?.[1];
-}
-
-function schemaCandidatePropertyUri(nameOrQName: string): string | undefined {
-  const local = nameOrQName.includes(':') ? nameOrQName.substring(nameOrQName.indexOf(':') + 1) : nameOrQName;
-  const normalized = local.trim();
-  if (!normalized || !/^[A-Za-z_][\w.-]*$/.test(normalized)) {
-    return undefined;
-  }
-  return `${URI_PREFIX}:ISM:${normalized}`;
-}
 
 function normalizeAttributeRangeType(attributeType: string, xsdPrefix: string): string {
   if (attributeType.startsWith(`${xsdPrefix}:`)) {
@@ -2112,7 +2037,9 @@ async function writeGraphPackage(p: Package, relative: string, basename: string,
     const predicate = rdf.namedNode(uriMapping.uri(triple._p));
     let object: any;
     if (triple._o.type === 'literal') {
-      object = rdf.literal(triple._o.value, triple._o.lang || undefined);
+      const count = category === 'Schematron' && predicate.value.startsWith(SHACL_URI)
+        && ['minCount', 'maxCount', 'qualifiedMinCount', 'qualifiedMaxCount'].includes(predicate.value.slice(SHACL_URI.length));
+      object = rdf.literal(triple._o.value, count ? rdf.namedNode(XML_SCHEMA_URI + '#integer') : triple._o.lang || undefined);
     } else if (triple._o.type === 'bnode' || triple._o.value.startsWith('_:')) {
       object = rdf.blankNode(triple._o.value.replace(/^_:/, ''));
     } else {

@@ -75,7 +75,8 @@
    <!--Start Import Statements-->
    <!--***************************************************-->
    <xs:import namespace="urn:us:gov:ic:arh" schemaLocation="../ISM/IC-ARH.xsd"/>
-   <xs:import namespace="urn:us:gov:ic:cvenum:ismcat:responsibleentity" schemaLocation="../ISMCAT/CVEGenerated/CVEnumISMCATResponsibleEntity.xsd"/>
+   <xs:import namespace="urn:us:gov:ic:cvenum:ismcat:responsibleentity"
+              schemaLocation="../ISMCAT/CVEGenerated/CVEnumISMCATResponsibleEntity.xsd"/>
    <xs:import namespace="urn:us:gov:ic:id" schemaLocation="../IC-ID/IC-ID.xsd"/>
    <xs:import namespace="urn:us:gov:ic:ism" schemaLocation="../ISM/IC-ISM.xsd"/>
    <xs:import namespace="urn:us:gov:ic:ntk" schemaLocation="../ISM/IC-NTK.xsd"/>

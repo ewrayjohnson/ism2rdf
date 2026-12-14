@@ -1,0 +1,8 @@
+# Preserve published bytes, including upstream whitespace, for source-manifest.json.
+Schema/**/*.xsd -text -whitespace
+Schematron/**/*.sch -text -whitespace
+Schematron/**/*.xsl -text -whitespace
+CVE/**/*.xml -text -whitespace
+CVE/CveSchema/**/*.xsd -text -whitespace
+Taxonomy/**/*.xml -text -whitespace
+IC-EDHpackage.properties -text

@@ -5,17 +5,46 @@ import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Parser } from 'n3';
+import { parseStringPromise, processors } from 'xml2js';
 import jsonld from 'jsonld';
 import { artifact, isConceptText, readOutput, schemaEntries, skos, structuralSignature } from './concept-output-signature.mjs';
 
 const textSignature = quads => [...new Set(quads.filter(isConceptText).map(q =>
   JSON.stringify([q.subject.value, q.predicate.value, q.object.value, q.object.language])))].sort();
 
+test('all published CVE literals match standalone SKOS notation by namespace', async () => {
+  const root = new URL('../.ciartifacts/', import.meta.url);
+  const { files } = JSON.parse(await readFile(new URL('source-manifest.json', root), 'utf8'));
+  const lists = Object.keys(files).filter(file => file.startsWith('CVE/') && file.endsWith('.xml'));
+  assert.equal(lists.length, 47);
+  // Both SAR lists share an ontology, so compare their combined values once.
+  const schemes = new Map();
+  for (const file of lists) {
+    const xml = await readFile(new URL(file, root));
+    const { CVE } = await parseStringPromise(xml, { tagNameProcessors: [processors.stripPrefix] });
+    const urn = CVE.IRM[0].URN[0];
+    const namespace = urn._ ?? urn;
+    if (!schemes.has(namespace)) schemes.set(namespace, { file, values: [] });
+    for (const term of CVE.Enumeration[0].Term ?? []) {
+      for (const value of term.Value) {
+        if (value.$?.regularExpression !== 'true') schemes.get(namespace).values.push(value._ ?? value);
+      }
+    }
+  }
+  assert.equal(schemes.size, 46);
+  for (const { file, values } of schemes.values()) {
+    const name = file.replace('CVE/', 'Schema/').replace('/CVEnum', '/CVEGenerated/CVEnum').replace(/\.xml$/, '.nt');
+    const quads = new Parser({ format: 'N-Triples' }).parse(await readOutput('nt/standalone/' + name));
+    const actual = quads.filter(q => q.predicate.value === skos + 'notation').map(q => q.object.value);
+    assert.deepEqual(actual.sort(), values.sort(), file);
+  }
+});
+
 test('all schema identities, notation, scheme memberships and enumeration lists match the reviewed baseline', async () => {
   // Includes restored union enumerations, encoded shape fragments, and the two
   // explicit NTK vocabulary additions to the IC-EDH convenience package.
   // Policy identifiers and retained literals are independently checked in policy-output.test.mjs.
-  assert.equal(await structuralSignature(), '45b7d26845cd4b7125f48481fe29f84500b95dfdef7e3a648f6932b8a691a644');
+  assert.equal(await structuralSignature(), 'df71ce03e712f6a6052b064b0e5ab032754a4fa044833bdeccd27fdfc43d0067');
 });
 
 test('every generated schema format retains identical concept text and language tags', async () => {
@@ -72,7 +101,8 @@ test('multilingual source names and definitions survive the complete generator a
   const output = path.resolve(root, 'out');
   const fixture = await mkdtemp(path.join(output, 'concept-language-test-'));
   try {
-    for (const name of ['index.js', 'uri-mapping.js', 'membership-map.js', 'concept-labels.js', 'jsonld-output.js']) {
+    for (const name of ['index.js', 'uri-mapping.js', 'membership-map.js', 'concept-labels.js', 'jsonld-output.js',
+      'schematron-shacl.js', 'schematron-validation.js']) {
       await copyFile(path.join(root, 'dist', name), path.join(fixture, name));
     }
     await writeFile(path.join(fixture, 'package.json'), '{"type":"module"}');

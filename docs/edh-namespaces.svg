@@ -1,0 +1,88 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" width="1600" height="900" role="img" aria-labelledby="title desc">
+  <title id="title">How the Enterprise Data Header connects IC namespaces</title>
+  <desc id="desc">EDH imports ARH, NTK, ISM, IC-ID, the ISMCAT responsible entity enumeration, and USAgency. ARH imports NTK and ISM. NTK imports ISM. ISM imports 17 ISM and four ISMCAT enumerations. USAgency imports two agency enumerations.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto">
+      <path d="M0 0L10 5L0 10Z" fill="#38637d"/>
+    </marker>
+    <style>
+      text {font-family: Arial, sans-serif; fill:#14344c}
+      .heading {font-size:42px;font-weight:bold;letter-spacing:-1px}
+      .label {font-size:17px;font-weight:bold;letter-spacing:2px}
+      .name {font-size:27px;font-weight:bold}
+      .body {font-size:20px}
+      .code {font-family:Consolas,monospace;font-size:18px}
+      .node {fill:white;stroke:#93afc1;stroke-width:2}
+      .vocab {fill:#e1f5ee;stroke:#459684;stroke-width:2}
+      .green {fill:#086954}
+      .link {fill:none;stroke:#38637d;stroke-width:3;stroke-linejoin:round;marker-end:url(#arrow)}
+      .white {fill:white}
+    </style>
+  </defs>
+  <rect width="1600" height="900" fill="#f5f8fb"/>
+  <text x="48" y="63" class="heading">How the Enterprise Data Header connects IC namespaces</text>
+  <path d="M50 108h58" class="link"/>
+  <text x="124" y="115" class="body">Arrow points to an imported XML namespace</text>
+  <rect x="591" y="94" width="27" height="24" rx="4" class="vocab"/>
+  <text x="631" y="115" class="body">Controlled vocabulary enumeration (CVE)</text>
+  <text x="1552" y="115" text-anchor="end" class="code">Base URN  urn:us:gov:ic:</text>
+  <rect x="48" y="150" width="1504" height="90" rx="12" fill="#14344c"/>
+  <text x="76" y="205" class="white name">IC-EDH</text>
+  <text x="222" y="205" class="white name" style="font-weight:normal">Enterprise Data Header</text>
+  <text x="1520" y="203" text-anchor="end" class="white code">urn:us:gov:ic:edh</text>
+  <g class="link">
+    <path d="M160 240v55"/><path d="M416 240v55"/><path d="M672 240v55"/>
+    <path d="M928 240v55"/><path d="M1184 240v55"/><path d="M1440 240v55"/>
+    <path d="M272 368h31"/><path d="M528 368h31"/>
+    <path d="M160 446v42H606v-41"/>
+    <path d="M710 446v70H451v35"/><path d="M710 516H911v35"/>
+    <path d="M1440 446v105"/>
+  </g>
+  <g text-anchor="middle">
+    <rect x="48" y="296" width="224" height="150" rx="10" class="node"/>
+    <text x="160" y="335" class="name">ARH</text>
+    <text x="160" y="370" class="body">Access Rights</text>
+    <text x="160" y="395" class="body">and Handling</text>
+    <text x="160" y="427" class="code">arh:Security</text>
+    <rect x="304" y="296" width="224" height="150" rx="10" class="node"/>
+    <text x="416" y="335" class="name">NTK</text>
+    <text x="416" y="382" class="body">Need-to-Know</text>
+    <text x="416" y="427" class="code">ntk:Access</text>
+    <rect x="560" y="296" width="224" height="150" rx="10" class="node"/>
+    <text x="672" y="335" class="name">ISM</text>
+    <text x="672" y="370" class="body">Information Security</text>
+    <text x="672" y="395" class="body">Markings</text>
+    <text x="672" y="427" class="code">ism:classification</text>
+    <rect x="816" y="296" width="224" height="150" rx="10" class="node"/>
+    <text x="928" y="335" class="name">IC-ID</text>
+    <text x="928" y="382" class="body">Item identifier</text>
+    <text x="928" y="427" class="code">icid:Identifier</text>
+    <rect x="1072" y="296" width="224" height="150" rx="10" class="vocab"/>
+    <text x="1184" y="335" class="green name">ISMCAT</text>
+    <text x="1184" y="370" class="body">Responsible entity</text>
+    <text x="1184" y="395" class="body">country codes</text>
+    <text x="1184" y="427" class="code">for edh:Country</text>
+    <rect x="1328" y="296" width="224" height="150" rx="10" class="node"/>
+    <text x="1440" y="335" class="name">USAgency</text>
+    <text x="1440" y="370" class="body">U.S. agency</text>
+    <text x="1440" y="395" class="body">vocabulary version</text>
+    <text x="1440" y="427" class="code">usagency:CESVersion</text>
+    <rect x="236" y="552" width="430" height="110" rx="10" class="vocab"/>
+    <text x="451" y="589" class="green name">17 ISM CVEs</text>
+    <text x="451" y="620" class="body">Classification, dissemination controls,</text>
+    <text x="451" y="645" class="body">notices and other markings</text>
+    <rect x="696" y="552" width="430" height="110" rx="10" class="vocab"/>
+    <text x="911" y="589" class="green name">4 ISMCAT CVEs</text>
+    <text x="911" y="620" class="body">FGI Open, FGI Protected,</text>
+    <text x="911" y="645" class="body">Owner Producer and REL TO</text>
+    <rect x="1180" y="552" width="372" height="110" rx="10" class="vocab"/>
+    <text x="1366" y="589" class="green name">2 USAgency CVEs</text>
+    <text x="1366" y="620" class="body">Agency acronyms and</text>
+    <text x="1366" y="645" class="body">U.S. government agency acronyms</text>
+  </g>
+  <rect x="48" y="705" width="1504" height="143" rx="12" fill="#e4edf5"/>
+  <text x="76" y="743" class="label">HOW THE HEADER USES THESE NAMESPACES</text>
+  <text x="76" y="785" class="body">The header uses icid:Identifier to identify the item. Its arh:Security element combines ISM marking attributes with optional ntk:Access data.</text>
+  <text x="76" y="819" class="body">NTK also uses ISM attributes to mark its own content. EDH references ISM and NTK directly for version information.</text>
+  <text x="48" y="881" style="font-size:17px;fill:#47657a">Source: staged IC-EDH.xsd and its imported schemas. Counts refer to imported namespaces, not the number of permitted codes.</text>
+</svg>

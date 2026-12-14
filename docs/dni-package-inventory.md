@@ -1,6 +1,6 @@
 # ODNI source inventory for the EDH transformer
 
-Companion to [Sustaining DoD and IC Ontologies as XML Standards Evolve](../TRANSFORMER-RATIONALE.md). Public archive review, December 13, 2026. The [ODNI catalog](https://archive.dni.gov/index.php/what-we-do/ic-technical-specs) is archived. These are the newest public components I could verify for EDH in the reviewed downloads. Only the responsible authority can confirm the current operational baseline.
+Companion to [Sustaining DoD and IC Security Marking Ontologies as XML Standards Evolve](../Security-Marking-Ontology-Maintenance.md). Public archive review, December 13, 2026. The [ODNI catalog](https://archive.dni.gov/index.php/what-we-do/ic-technical-specs) is archived. These are the newest public components I could verify for EDH in the reviewed downloads. Only the responsible authority can confirm the current operational baseline.
 
 ## Source selection
 

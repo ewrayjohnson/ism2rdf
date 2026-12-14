@@ -106,4 +106,4 @@ The following responsibilities are proposed. The sponsor should name an accounta
 
 ### Next decision
 
-Reassess when the five release conditions have documented outcomes. Record the exact build, operating scope, unresolved exceptions, rollback target and approving authority. Use the [conformance procedure](USAGE.md#conformance-evidence) and the [whitepaper’s acceptance criteria](TRANSFORMER-RATIONALE.md#8-release-acceptance-and-continuing-support) as the review baseline.
+Reassess when the five release conditions have documented outcomes. Record the exact build, operating scope, unresolved exceptions, rollback target and approving authority. Use the [conformance procedure](USAGE.md#conformance-evidence) and the [whitepaper’s acceptance criteria](Security-Marking-Ontology-Maintenance.md#8-release-acceptance-and-continuing-support) as the review baseline.

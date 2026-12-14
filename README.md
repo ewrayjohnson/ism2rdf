@@ -20,7 +20,7 @@ All 474 concrete Schematron assertions in the staged public EDH release run on o
 | All nine compiled programs differed across builds. The source and consumer installs selected different core-js versions. | Pin deployment dependencies and verify the exact 69-file validation bundle. |
 | Both installs used a populated npm cache. | Verify installation from an empty cache with external access disabled before disconnected deployment. |
 
-The [approval conditions](PRODUCTION-READINESS.md#conditions-for-production-approval) cover validation outcomes, release identity, independent verification, recovery and support ownership. See the [report PDF](output/pdf/PRODUCTION-READINESS.pdf) and [whitepaper assessment](TRANSFORMER-RATIONALE.md#production-readiness-assessment).
+The [approval conditions](PRODUCTION-READINESS.md#conditions-for-production-approval) cover validation outcomes, release identity, independent verification, recovery and support ownership. See the [report PDF](output/pdf/PRODUCTION-READINESS.pdf) and [whitepaper assessment](Security-Marking-Ontology-Maintenance.md#production-readiness-assessment).
 
 ## Implementation notes
 
@@ -99,7 +99,7 @@ npm run --silent validate:rdf -- IC-EDH/IC-EDH_XML.xsl internal.nt > report.nt
 npm run --silent validate:schematron -- IC-EDH/IC-EDH_XML.xsl test/fixtures/IC-EDH/internal_edh.xml
 ```
 
-Each command selects only the indicated family. Run the other validators required by your exchange profile. See the [whitepaper](TRANSFORMER-RATIONALE.md#what-the-conformance-tests-establish) for the implications for release acceptance.
+Each command selects only the indicated family. Run the other validators required by your exchange profile. See the [whitepaper](Security-Marking-Ontology-Maintenance.md#what-the-conformance-tests-establish) for the implications for release acceptance.
 
 ### Processing Pipeline
 
